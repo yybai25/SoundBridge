@@ -1,0 +1,97 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="AppName" xml:space="preserve"><value>SoundBridge</value></data>
+  <data name="Unsupported_Body" xml:space="preserve"><value>SoundBridge 需要支持蓝牙 A2DP 接收的 Windows 11（或 Windows 10 2004 及以上版本）。</value></data>
+  <data name="UnknownDevice" xml:space="preserve"><value>未知设备</value></data>
+  <data name="Tray_Idle" xml:space="preserve"><value>SoundBridge · 未连接</value></data>
+  <data name="Tray_Connected" xml:space="preserve"><value>SoundBridge · 正在播放 {0} 的声音</value></data>
+  <data name="Menu_Open" xml:space="preserve"><value>打开 SoundBridge</value></data>
+  <data name="Menu_Bluetooth" xml:space="preserve"><value>蓝牙设置</value></data>
+  <data name="Menu_Settings" xml:space="preserve"><value>设置</value></data>
+  <data name="Menu_Exit" xml:space="preserve"><value>退出</value></data>
+  <data name="Status_Connected" xml:space="preserve"><value>已连接 · 声音从这台电脑播放</value></data>
+  <data name="Status_Connecting" xml:space="preserve"><value>正在连接…</value></data>
+  <data name="Status_NotConnected" xml:space="preserve"><value>未连接</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>自动连接已开启 · 等待设备</value></data>
+  <data name="Action_Connect" xml:space="preserve"><value>连接</value></data>
+  <data name="Action_Disconnect" xml:space="preserve"><value>断开</value></data>
+  <data name="Action_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="AutoConnect_On_ToolTip" xml:space="preserve"><value>已开启自动连接，点击关闭</value></data>
+  <data name="AutoConnect_Off_ToolTip" xml:space="preserve"><value>自动连接此设备</value></data>
+  <data name="Error_Timeout" xml:space="preserve"><value>请求超时，请确认设备蓝牙已开启且在附近</value></data>
+  <data name="Error_Denied" xml:space="preserve"><value>连接被系统拒绝</value></data>
+  <data name="Error_Unknown" xml:space="preserve"><value>无法连接</value></data>
+  <data name="Error_Format" xml:space="preserve"><value>{0} (0x{1:X8})</value></data>
+  <data name="Toast_Connected_Title" xml:space="preserve"><value>{0} 已连接</value></data>
+  <data name="Toast_Connected_Body" xml:space="preserve"><value>该设备的声音将通过这台电脑播放。</value></data>
+  <data name="Toast_Disconnected_Title" xml:space="preserve"><value>{0} 已断开</value></data>
+  <data name="Toast_Disconnected_Body" xml:space="preserve"><value>音频连接已关闭。</value></data>
+  <data name="Flyout_Subtitle_Idle" xml:space="preserve"><value>让手机的声音从电脑播放</value></data>
+  <data name="Flyout_Subtitle_One" xml:space="preserve"><value>正在播放 {0} 的声音</value></data>
+  <data name="Flyout_Subtitle_Many" xml:space="preserve"><value>已连接 {0} 台设备</value></data>
+  <data name="SettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>设置</value></data>
+  <data name="SettingsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>设置</value></data>
+  <data name="ExitButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>退出 SoundBridge</value></data>
+  <data name="ExitButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>退出 SoundBridge</value></data>
+  <data name="PairedHeader.Text" xml:space="preserve"><value>已配对的设备</value></data>
+  <data name="Toast_FirstRun_Title" xml:space="preserve"><value>SoundBridge 正在运行</value></data>
+  <data name="Toast_FirstRun_Body" xml:space="preserve"><value>它位于任务栏右侧的通知区域，点击图标即可连接手机。</value></data>
+  <data name="PhoneVolumeHeader.Text" xml:space="preserve"><value>手机音频音量</value></data>
+  <data name="MuteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>静音 / 取消静音手机音频</value></data>
+  <data name="MuteButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>静音 / 取消静音手机音频</value></data>
+  <data name="PhoneVolumeSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>手机音频音量</value></data>
+  <data name="VolumeHeader.Text" xml:space="preserve"><value>音量</value></data>
+  <data name="LockVolumeHeader.Text" xml:space="preserve"><value>锁定手机音量键</value></data>
+  <data name="LockVolumeDescription.Text" xml:space="preserve"><value>防止手机音量键改变电脑的系统音量，改用弹出面板中的手机音频音量滑块调节。</value></data>
+  <data name="AbsoluteVolumeHeader.Text" xml:space="preserve"><value>蓝牙绝对音量</value></data>
+  <data name="AbsoluteVolumeDescription.Text" xml:space="preserve"><value>如果音量忽大忽小，或手机与电脑音量互相干扰，可以禁用此项。对整台电脑生效，需要管理员权限，重启后生效。</value></data>
+  <data name="AbsoluteVolume_StateOn" xml:space="preserve"><value>当前：已开启（Windows 默认）</value></data>
+  <data name="AbsoluteVolume_StateOff" xml:space="preserve"><value>当前：已禁用</value></data>
+  <data name="AbsoluteVolume_Disable" xml:space="preserve"><value>禁用</value></data>
+  <data name="AbsoluteVolume_Restore" xml:space="preserve"><value>恢复</value></data>
+  <data name="AbsoluteVolume_Restart" xml:space="preserve"><value>已完成，重启电脑后生效。</value></data>
+  <data name="AbsoluteVolume_Failed" xml:space="preserve"><value>无法修改此设置。</value></data>
+  <data name="HelpHeader.Text" xml:space="preserve"><value>使用帮助</value></data>
+  <data name="TipsHeader.Text" xml:space="preserve"><value>使用技巧</value></data>
+  <data name="Tip1.Text" xml:space="preserve"><value>• 先在系统蓝牙设置中配对手机，再在 SoundBridge 中点击「连接」。可以同时连接多台设备。</value></data>
+  <data name="Tip2.Text" xml:space="preserve"><value>• 勾选设备的「自动连接」，下次设备进入蓝牙范围时就会自动重连。</value></data>
+  <data name="Tip3.Text" xml:space="preserve"><value>• 断开后立刻重连可能没有声音，SoundBridge 会自动等待蓝牙就绪约两秒后再连接。</value></data>
+  <data name="Tip4.Text" xml:space="preserve"><value>• Windows 的蓝牙音频接收只支持 SBC 编码，不支持通话，也不能使用电脑的麦克风。</value></data>
+  <data name="Tip5.Text" xml:space="preserve"><value>• 另一台 Windows 电脑无法作为音源出现在列表中，这是 Windows 本身的限制。</value></data>
+  <data name="CommandLineHeader.Text" xml:space="preserve"><value>命令行</value></data>
+  <data name="CommandLineDescription.Text" xml:space="preserve"><value>可在脚本、快捷方式或任务计划程序中控制 SoundBridge，命令会发送给正在运行的实例。</value></data>
+  <data name="BluetoothOffBar.Title" xml:space="preserve"><value>蓝牙已关闭</value></data>
+  <data name="BluetoothOffBar.Message" xml:space="preserve"><value>打开蓝牙后才能连接设备。</value></data>
+  <data name="BluetoothOnButton.Content" xml:space="preserve"><value>打开</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>还没有配对的设备</value></data>
+  <data name="EmptyBody.Text" xml:space="preserve"><value>请先将手机与这台电脑配对，然后回到这里连接。</value></data>
+  <data name="AddDeviceButton.Content" xml:space="preserve"><value>添加设备</value></data>
+  <data name="FooterBluetooth.Text" xml:space="preserve"><value>蓝牙</value></data>
+  <data name="FooterSound.Text" xml:space="preserve"><value>声音</value></data>
+  <data name="SettingsWindowTitle.Text" xml:space="preserve"><value>SoundBridge 设置</value></data>
+  <data name="SettingsHeading.Text" xml:space="preserve"><value>设置</value></data>
+  <data name="GeneralHeader.Text" xml:space="preserve"><value>常规</value></data>
+  <data name="StartupHeader.Text" xml:space="preserve"><value>开机自动启动</value></data>
+  <data name="StartupDescription.Text" xml:space="preserve"><value>登录后在通知区域静默运行</value></data>
+  <data name="RestoreHeader.Text" xml:space="preserve"><value>恢复上次的连接</value></data>
+  <data name="RestoreDescription.Text" xml:space="preserve"><value>启动时重新连接上次退出时已连接的设备</value></data>
+  <data name="NotifyHeader.Text" xml:space="preserve"><value>通知</value></data>
+  <data name="NotifyDescription.Text" xml:space="preserve"><value>设备连接或断开时显示通知</value></data>
+  <data name="ThemeHeader.Text" xml:space="preserve"><value>应用主题</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>选择 SoundBridge 的外观</value></data>
+  <data name="ThemeSystem.Content" xml:space="preserve"><value>跟随系统</value></data>
+  <data name="ThemeLight.Content" xml:space="preserve"><value>浅色</value></data>
+  <data name="ThemeDark.Content" xml:space="preserve"><value>深色</value></data>
+  <data name="DevicesHeader.Text" xml:space="preserve"><value>设备</value></data>
+  <data name="AutoConnectHeader.Text" xml:space="preserve"><value>自动连接</value></data>
+  <data name="AutoConnectDescription.Text" xml:space="preserve"><value>在弹出面板中勾选设备旁的「自动连接」，设备进入蓝牙范围时 SoundBridge 会自动连接</value></data>
+  <data name="BluetoothHeader.Text" xml:space="preserve"><value>蓝牙和其他设备</value></data>
+  <data name="BluetoothDescription.Text" xml:space="preserve"><value>配对新的手机或平板</value></data>
+  <data name="AboutHeader.Text" xml:space="preserve"><value>关于</value></data>
+  <data name="CreditHeader.Text" xml:space="preserve"><value>灵感来自 AudioPlaybackConnector</value></data>
+  <data name="CreditDescription.Text" xml:space="preserve"><value>ysc3839 的原版开源项目</value></data>
+</root>

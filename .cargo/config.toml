@@ -1,0 +1,3 @@
+[target.'cfg(all(windows, target_env = "msvc"))']
+# Ship the receiver as a single executable, including the Visual C++ runtime.
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,37 @@
+[package]
+name = "soundbridge"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Play Bluetooth audio from your phone on a Windows PC"
+
+[[bin]]
+name = "SoundBridge"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+windows-core = "0.62"
+windows-registry = "0.6"
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom", "Devices_Enumeration", "Devices_Radios", "Foundation_Collections",
+    "Foundation_Metadata", "Media_Audio", "UI_Notifications",
+    "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio_Endpoints",
+    "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Registry",
+    "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant",
+    "Win32_System_WinRT", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+roxmltree = "0.20"
+winresource = "0.1"
+
+[dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_GdiPlus", "Win32_System_Com_StructuredStorage"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

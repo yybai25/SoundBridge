@@ -1,0 +1,97 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="AppName" xml:space="preserve"><value>SoundBridge</value></data>
+  <data name="Unsupported_Body" xml:space="preserve"><value>SoundBridge needs Windows 11 (or Windows 10 version 2004 and later) with Bluetooth A2DP sink support.</value></data>
+  <data name="UnknownDevice" xml:space="preserve"><value>Unknown device</value></data>
+  <data name="Tray_Idle" xml:space="preserve"><value>SoundBridge · Not connected</value></data>
+  <data name="Tray_Connected" xml:space="preserve"><value>SoundBridge · Playing from {0}</value></data>
+  <data name="Menu_Open" xml:space="preserve"><value>Open SoundBridge</value></data>
+  <data name="Menu_Bluetooth" xml:space="preserve"><value>Bluetooth settings</value></data>
+  <data name="Menu_Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Menu_Exit" xml:space="preserve"><value>Exit</value></data>
+  <data name="Status_Connected" xml:space="preserve"><value>Connected · playing on this PC</value></data>
+  <data name="Status_Connecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="Status_NotConnected" xml:space="preserve"><value>Not connected</value></data>
+  <data name="Status_Waiting" xml:space="preserve"><value>Auto-connect on · waiting for device</value></data>
+  <data name="Action_Connect" xml:space="preserve"><value>Connect</value></data>
+  <data name="Action_Disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="Action_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AutoConnect_On_ToolTip" xml:space="preserve"><value>Auto-connect is on. Click to turn it off.</value></data>
+  <data name="AutoConnect_Off_ToolTip" xml:space="preserve"><value>Connect to this device automatically</value></data>
+  <data name="Error_Timeout" xml:space="preserve"><value>The request timed out. Make sure Bluetooth is on and the device is nearby.</value></data>
+  <data name="Error_Denied" xml:space="preserve"><value>The connection was denied by the system.</value></data>
+  <data name="Error_Unknown" xml:space="preserve"><value>Couldn&apos;t connect</value></data>
+  <data name="Error_Format" xml:space="preserve"><value>{0} (0x{1:X8})</value></data>
+  <data name="Toast_Connected_Title" xml:space="preserve"><value>{0} connected</value></data>
+  <data name="Toast_Connected_Body" xml:space="preserve"><value>Audio from this device now plays through your PC.</value></data>
+  <data name="Toast_Disconnected_Title" xml:space="preserve"><value>{0} disconnected</value></data>
+  <data name="Toast_Disconnected_Body" xml:space="preserve"><value>The audio connection was closed.</value></data>
+  <data name="Flyout_Subtitle_Idle" xml:space="preserve"><value>Play your phone&apos;s audio on this PC</value></data>
+  <data name="Flyout_Subtitle_One" xml:space="preserve"><value>Playing from {0}</value></data>
+  <data name="Flyout_Subtitle_Many" xml:space="preserve"><value>{0} devices connected</value></data>
+  <data name="SettingsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Settings</value></data>
+  <data name="ExitButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Exit SoundBridge</value></data>
+  <data name="ExitButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Exit SoundBridge</value></data>
+  <data name="PairedHeader.Text" xml:space="preserve"><value>Paired devices</value></data>
+  <data name="Toast_FirstRun_Title" xml:space="preserve"><value>SoundBridge is running</value></data>
+  <data name="Toast_FirstRun_Body" xml:space="preserve"><value>It lives in the notification area on the taskbar. Click its icon to connect your phone.</value></data>
+  <data name="PhoneVolumeHeader.Text" xml:space="preserve"><value>Phone audio volume</value></data>
+  <data name="MuteButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Mute or unmute phone audio</value></data>
+  <data name="MuteButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Mute or unmute phone audio</value></data>
+  <data name="PhoneVolumeSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Phone audio volume</value></data>
+  <data name="VolumeHeader.Text" xml:space="preserve"><value>Volume</value></data>
+  <data name="LockVolumeHeader.Text" xml:space="preserve"><value>Lock phone volume buttons</value></data>
+  <data name="LockVolumeDescription.Text" xml:space="preserve"><value>Stop the phone&apos;s volume buttons from changing this PC&apos;s volume. Use the phone audio slider in the flyout instead.</value></data>
+  <data name="AbsoluteVolumeHeader.Text" xml:space="preserve"><value>Bluetooth absolute volume</value></data>
+  <data name="AbsoluteVolumeDescription.Text" xml:space="preserve"><value>Turn this off if the volume jumps around or the phone and PC volume fight each other. Applies to the whole PC, needs administrator rights and a restart.</value></data>
+  <data name="AbsoluteVolume_StateOn" xml:space="preserve"><value>Currently: on (Windows default)</value></data>
+  <data name="AbsoluteVolume_StateOff" xml:space="preserve"><value>Currently: off</value></data>
+  <data name="AbsoluteVolume_Disable" xml:space="preserve"><value>Turn off</value></data>
+  <data name="AbsoluteVolume_Restore" xml:space="preserve"><value>Restore</value></data>
+  <data name="AbsoluteVolume_Restart" xml:space="preserve"><value>Done. Restart your PC for the change to take effect.</value></data>
+  <data name="AbsoluteVolume_Failed" xml:space="preserve"><value>Couldn&apos;t change the setting.</value></data>
+  <data name="HelpHeader.Text" xml:space="preserve"><value>Help</value></data>
+  <data name="TipsHeader.Text" xml:space="preserve"><value>Tips</value></data>
+  <data name="Tip1.Text" xml:space="preserve"><value>• Pair your phone in Bluetooth settings first, then click Connect in SoundBridge. Several phones can be connected at the same time.</value></data>
+  <data name="Tip2.Text" xml:space="preserve"><value>• Select Auto-connect for a device to reconnect it whenever it comes into range.</value></data>
+  <data name="Tip3.Text" xml:space="preserve"><value>• If audio drops right after reconnecting, wait a couple of seconds: SoundBridge lets Bluetooth settle before reopening the link.</value></data>
+  <data name="Tip4.Text" xml:space="preserve"><value>• Windows only supports the SBC codec for Bluetooth audio receiving, and doesn&apos;t support calls or using the PC&apos;s microphone.</value></data>
+  <data name="Tip5.Text" xml:space="preserve"><value>• Another Windows PC can&apos;t act as an audio source here — Windows doesn&apos;t expose it as one.</value></data>
+  <data name="CommandLineHeader.Text" xml:space="preserve"><value>Command line</value></data>
+  <data name="CommandLineDescription.Text" xml:space="preserve"><value>Control SoundBridge from scripts, shortcuts or Task Scheduler. Commands are sent to the running instance.</value></data>
+  <data name="BluetoothOffBar.Title" xml:space="preserve"><value>Bluetooth is off</value></data>
+  <data name="BluetoothOffBar.Message" xml:space="preserve"><value>Turn it on to connect your devices.</value></data>
+  <data name="BluetoothOnButton.Content" xml:space="preserve"><value>Turn on</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>No paired devices</value></data>
+  <data name="EmptyBody.Text" xml:space="preserve"><value>Pair your phone with this PC first, then come back here to connect.</value></data>
+  <data name="AddDeviceButton.Content" xml:space="preserve"><value>Add device</value></data>
+  <data name="FooterBluetooth.Text" xml:space="preserve"><value>Bluetooth</value></data>
+  <data name="FooterSound.Text" xml:space="preserve"><value>Sound</value></data>
+  <data name="SettingsWindowTitle.Text" xml:space="preserve"><value>SoundBridge Settings</value></data>
+  <data name="SettingsHeading.Text" xml:space="preserve"><value>Settings</value></data>
+  <data name="GeneralHeader.Text" xml:space="preserve"><value>General</value></data>
+  <data name="StartupHeader.Text" xml:space="preserve"><value>Start with Windows</value></data>
+  <data name="StartupDescription.Text" xml:space="preserve"><value>Run quietly in the notification area after you sign in</value></data>
+  <data name="RestoreHeader.Text" xml:space="preserve"><value>Restore connections</value></data>
+  <data name="RestoreDescription.Text" xml:space="preserve"><value>Reconnect devices that were connected when SoundBridge last closed</value></data>
+  <data name="NotifyHeader.Text" xml:space="preserve"><value>Notifications</value></data>
+  <data name="NotifyDescription.Text" xml:space="preserve"><value>Show a notification when a device connects or disconnects</value></data>
+  <data name="ThemeHeader.Text" xml:space="preserve"><value>App theme</value></data>
+  <data name="ThemeDescription.Text" xml:space="preserve"><value>Choose how SoundBridge looks</value></data>
+  <data name="ThemeSystem.Content" xml:space="preserve"><value>Use system setting</value></data>
+  <data name="ThemeLight.Content" xml:space="preserve"><value>Light</value></data>
+  <data name="ThemeDark.Content" xml:space="preserve"><value>Dark</value></data>
+  <data name="DevicesHeader.Text" xml:space="preserve"><value>Devices</value></data>
+  <data name="AutoConnectHeader.Text" xml:space="preserve"><value>Auto-connect</value></data>
+  <data name="AutoConnectDescription.Text" xml:space="preserve"><value>Select Auto-connect beside a device in the flyout to connect whenever it is in range</value></data>
+  <data name="BluetoothHeader.Text" xml:space="preserve"><value>Bluetooth &amp; devices</value></data>
+  <data name="BluetoothDescription.Text" xml:space="preserve"><value>Pair a new phone or tablet</value></data>
+  <data name="AboutHeader.Text" xml:space="preserve"><value>About</value></data>
+  <data name="CreditHeader.Text" xml:space="preserve"><value>Inspired by AudioPlaybackConnector</value></data>
+  <data name="CreditDescription.Text" xml:space="preserve"><value>The original open-source project by ysc3839</value></data>
+</root>

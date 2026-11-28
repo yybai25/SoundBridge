@@ -1,0 +1,7 @@
+bin/
+/target/
+obj/
+.vs/
+*.user
+*.part
+*.lnk

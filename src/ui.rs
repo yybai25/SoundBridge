@@ -1,6 +1,9 @@
 //! Native flyout and settings windows. Their controls exchange owned actions with the message loop.
+mod controls;
+mod graphics;
 mod layout;
 mod paint;
+mod palette;
 
 use std::{
     cell::{Cell, RefCell},
@@ -13,15 +16,17 @@ use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            GetMonitorInfoW, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+            FillRect, GetMonitorInfoW, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
             RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{
-                COMBOBOXINFO, GetComboBoxInfo, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX,
-                InitCommonControlsEx, SetScrollInfo, SetWindowTheme, TBM_SETPOS, TBM_SETRANGE,
-                TBS_NOTICKS, TRACKBAR_CLASSW,
+                COMBOBOXINFO, DRAWITEMSTRUCT, GetComboBoxInfo, ICC_BAR_CLASSES,
+                ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+                MEASUREITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, ODS_COMBOBOXEDIT, ODS_FOCUS,
+                ODS_SELECTED, ODT_COMBOBOX, ODT_STATIC, SetScrollInfo, SetWindowTheme, TBM_SETPOS,
+                TBM_SETRANGE, TBS_NOTICKS, TRACKBAR_CLASSW,
             },
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE},
@@ -83,6 +88,12 @@ const SURFACE_CLASS: PCWSTR = w!("SoundBridge.Rust.Surface");
 const APP_ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 const REFLOW: u32 = wm::WM_APP + 41;
 const THEME_NAMES: [&str; 3] = ["System", "Light", "Dark"];
+const THEME_STRINGS: [&str; 3] = [
+    "ThemeSystem.Content",
+    "ThemeLight.Content",
+    "ThemeDark.Content",
+];
+const MUTE_LABEL: &str = "MuteButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name";
 const THEME_COMBO_SUBCLASS: usize = 1;
 const THEME_LIST_SUBCLASS: usize = 2;
 // The SDK defines TBM_GETPOS as WM_USER with no offset.
@@ -102,7 +113,7 @@ impl Ui {
         let instance = unsafe {
             InitCommonControlsEx(&INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-                dwICC: ICC_BAR_CLASSES,
+                dwICC: ICC_BAR_CLASSES | ICC_STANDARD_CLASSES,
             })
             .ok()?;
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -205,8 +216,8 @@ impl Ui {
             s.scroll.set(0);
             s.message_hidden.set(true);
             let m = monitor_at(None);
-            let w = scale(640, m.dpi).min(m.work.right - m.work.left);
-            let h = scale(720, m.dpi).min(m.work.bottom - m.work.top);
+            let w = scale(760, m.dpi).min(m.work.right - m.work.left);
+            let h = scale(740, m.dpi).min(m.work.bottom - m.work.top);
             // SAFETY: bounds are on the selected monitor, and this thread owns hwnd.
             unsafe {
                 let _ = wm::SetWindowPos(
@@ -321,6 +332,7 @@ struct Surface {
     children: RefCell<Vec<Child>>,
     cards: RefCell<Vec<Bounds>>,
     look: RefCell<Rc<Look>>,
+    tooltip: RefCell<Option<controls::Tooltip>>,
     monitor: Cell<Option<Monitor>>,
     scroll: Cell<i32>,
     viewport: Cell<i32>,
@@ -329,6 +341,7 @@ struct Surface {
     message_hidden: Cell<bool>,
     dismissed: Cell<Option<Instant>>,
     pending_reflow: Cell<bool>,
+    appearance_dirty: Cell<bool>,
 }
 
 impl Surface {
@@ -347,6 +360,7 @@ impl Surface {
             children: RefCell::default(),
             cards: RefCell::default(),
             look: RefCell::new(Rc::new(Look::new(false, 96))),
+            tooltip: RefCell::default(),
             monitor: Cell::default(),
             scroll: Cell::default(),
             viewport: Cell::default(),
@@ -355,6 +369,7 @@ impl Surface {
             message_hidden: Cell::default(),
             dismissed: Cell::default(),
             pending_reflow: Cell::default(),
+            appearance_dirty: Cell::default(),
         });
         let (ex, style, title) = match kind {
             Kind::Flyout => (
@@ -387,6 +402,7 @@ impl Surface {
             )
         }?;
         s.hwnd.set(hwnd);
+        s.tooltip.replace(controls::Tooltip::new(hwnd));
         s.look.borrow().style_window(hwnd, kind == Kind::Flyout);
         Ok(s)
     }
@@ -419,7 +435,7 @@ impl Surface {
 
     fn place(&self) {
         let Some(m) = self.monitor.get() else { return };
-        let width = scale(360, m.dpi).min(m.work.right - m.work.left);
+        let width = scale(410, m.dpi).min(m.work.right - m.work.left);
         let margin = scale(12, m.dpi);
         let look = self.look.borrow().clone();
         let natural = if look.dpi == m.dpi {
@@ -462,39 +478,32 @@ impl Surface {
         };
         let previous = self.look.borrow().clone();
         let dark = self.model.borrow().dark;
-        let restyle = previous.dark != dark || previous.dpi != dpi;
+        let restyle =
+            self.appearance_dirty.replace(false) || previous.dark != dark || previous.dpi != dpi;
         let look = if restyle {
             let new = Rc::new(Look::new(dark, dpi));
             new.style_window(hwnd, self.kind == Kind::Flyout);
+            if let Some(tooltip) = self.tooltip.borrow().as_ref() {
+                tooltip.style(dark && !new.palette.high_contrast);
+            }
             self.look.replace(new.clone());
             new
         } else {
             previous.clone()
         };
-        let Layout {
-            items,
-            cards,
-            height,
-        } = self.layout(unscale(client.right, dpi), &look);
-        let viewport = unscale(client.bottom, dpi);
-        self.viewport.set(viewport);
-        self.height.set(height);
-        self.scroll
-            .set(self.scroll.get().clamp(0, (height - viewport).max(0)));
-        let scroll = self.scroll.get();
-        let info = wm::SCROLLINFO {
-            cbSize: size_of::<wm::SCROLLINFO>() as u32,
-            fMask: wm::SIF_RANGE | wm::SIF_PAGE | wm::SIF_POS,
-            nMin: 0,
-            nMax: height - 1,
-            nPage: viewport as u32,
-            nPos: scroll,
-            ..Default::default()
-        };
-        // SAFETY: SetScrollInfo internally copies this fully initialized record.
-        unsafe {
-            SetScrollInfo(hwnd, wm::SB_VERT, &info, true);
+        let mut layout = self.layout(unscale(client.right, dpi), &look);
+        self.sync_scrollbar(layout.height, unscale(client.bottom, dpi));
+        let mut resized = RECT::default();
+        // SAFETY: The scrollbar can change the client width synchronously.
+        if unsafe { wm::GetClientRect(hwnd, &mut resized) }.is_ok()
+            && resized.right > 0
+            && resized != client
+        {
+            // Lay out once at the final width before showing the first frame.
+            layout = self.layout(unscale(resized.right, dpi), &look);
+            self.sync_scrollbar(layout.height, unscale(resized.bottom, dpi));
         }
+        let Layout { items, cards, .. } = layout;
         let mut old = self.children.take().into_iter();
         let mut children = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
@@ -503,10 +512,17 @@ impl Surface {
                 Some(c) if c.item.widget.can_reuse(&item.widget) => (c.hwnd, Some(c.item)),
                 stale => {
                     if let Some(c) = stale {
-                        destroy(c.hwnd);
+                        self.destroy_child(c.hwnd);
                     }
                     match self.create_child(index, &item) {
-                        Ok(handle) => (handle, None),
+                        Ok(handle) => {
+                            if let Some(label) = controls::tooltip_label(&item)
+                                && let Some(tooltip) = self.tooltip.borrow().as_ref()
+                            {
+                                tooltip.add(handle, label);
+                            }
+                            (handle, None)
+                        }
                         Err(error) => {
                             crate::log::write(&format!("Create window control: {error}"));
                             continue;
@@ -518,7 +534,7 @@ impl Surface {
             children.push(Child { hwnd: handle, item });
         }
         for c in old {
-            destroy(c.hwnd);
+            self.destroy_child(c.hwnd);
         }
         self.cards.replace(cards);
         self.children.replace(children);
@@ -585,6 +601,25 @@ impl Surface {
         }
     }
 
+    fn sync_scrollbar(&self, height: i32, viewport: i32) {
+        self.viewport.set(viewport);
+        self.height.set(height);
+        let scroll = self.scroll.get().clamp(0, (height - viewport).max(0));
+        self.scroll.set(scroll);
+        let info = wm::SCROLLINFO {
+            cbSize: size_of::<wm::SCROLLINFO>() as u32,
+            fMask: wm::SIF_RANGE | wm::SIF_PAGE | wm::SIF_POS,
+            nMax: height - 1,
+            nPage: viewport as u32,
+            nPos: scroll,
+            ..Default::default()
+        };
+        // SAFETY: SetScrollInfo copies this record for the window owned by this UI thread.
+        unsafe {
+            SetScrollInfo(self.hwnd.get(), wm::SB_VERT, &info, true);
+        }
+    }
+
     fn update_volume(&self, level: u8) {
         // Snapshot these handles before any synchronous messages can call the parent.
         let controls: Vec<_> = self
@@ -592,27 +627,36 @@ impl Surface {
             .borrow_mut()
             .iter_mut()
             .filter_map(|c| {
-                let text = match &mut c.item.widget {
+                let (text, repaint_mute) = match &mut c.item.widget {
                     Widget::Slider(old) => {
                         *old = level;
-                        None
+                        (None, false)
                     }
-                    Widget::Mute => Some(layout::volume_glyph(level).to_owned()),
-                    Widget::VolumeLabel => Some(format!("{level}%")),
+                    Widget::Mute => {
+                        c.item.text = layout::volume_glyph(level).to_owned();
+                        (None, true)
+                    }
+                    Widget::VolumeLabel => (Some(format!("{level}%")), false),
                     _ => return None,
                 };
                 if let Some(s) = &text {
                     c.item.text.clone_from(s);
                 }
-                Some((c.hwnd, text))
+                Some((c.hwnd, text, repaint_mute))
             })
             .collect();
-        for (hwnd, text) in controls {
+        for (hwnd, text, repaint_mute) in controls {
             match text {
                 // SAFETY: these are live text controls owned by the flyout thread.
                 Some(s) => unsafe {
                     let _ = wm::SetWindowTextW(hwnd, &HSTRING::from(s));
                 },
+                None if repaint_mute => {
+                    // SAFETY: This is the flyout's live mute button.
+                    unsafe {
+                        let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE);
+                    }
+                }
                 None => {
                     if send(hwnd, TBM_GETPOS, 0, 0) != isize::from(level) {
                         send(hwnd, TBM_SETPOS, 1, isize::from(level));
@@ -620,6 +664,13 @@ impl Surface {
                 }
             }
         }
+    }
+
+    fn destroy_child(&self, hwnd: HWND) {
+        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
+            tooltip.remove(hwnd);
+        }
+        destroy(hwnd);
     }
 }
 
@@ -632,6 +683,7 @@ fn destroy(hwnd: HWND) {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        self.tooltip.take();
         if !self.hwnd.get().is_invalid() {
             destroy(self.hwnd.get());
         }
@@ -640,19 +692,22 @@ impl Drop for Surface {
 
 impl Surface {
     fn create_child(&self, index: usize, item: &Item) -> Result<HWND> {
-        // SS_NOPREFIX preserves ampersands in device names and localized text.
-        const SS_NOPREFIX: u32 = 0x80;
         const SS_ICON: u32 = 3;
+        const SS_OWNERDRAW: u32 = 0x0d;
         let tab = wm::WS_TABSTOP.0;
         let (class, style) = match item.widget {
             Widget::Logo => (w!("Static"), SS_ICON),
-            Widget::Text(_) | Widget::VolumeLabel => (w!("Static"), SS_NOPREFIX),
-            Widget::Button(_) | Widget::Mute | Widget::DismissMessage => (w!("Button"), tab),
+            Widget::Text(_) | Widget::Icon(_) | Widget::VolumeLabel => (w!("Static"), SS_OWNERDRAW),
+            Widget::Button(_) | Widget::AccentButton(_) | Widget::Mute | Widget::DismissMessage => {
+                (w!("Button"), tab)
+            }
             Widget::Check(..) => (w!("Button"), wm::BS_AUTOCHECKBOX as u32 | tab),
             Widget::Slider(_) => (TRACKBAR_CLASSW, TBS_NOTICKS | tab),
             Widget::Theme(_) => (
                 w!("ComboBox"),
-                wm::CBS_DROPDOWNLIST as u32 | tab | wm::WS_VSCROLL.0,
+                (wm::CBS_DROPDOWNLIST | wm::CBS_OWNERDRAWFIXED | wm::CBS_HASSTRINGS) as u32
+                    | tab
+                    | wm::WS_VSCROLL.0,
             ),
             Widget::ReadOnly => (
                 w!("Edit"),
@@ -661,11 +716,16 @@ impl Surface {
         };
         // SAFETY: child creation is synchronous. For WS_CHILD hMenu is an integer
         // control ID; dispatch below matches the actual HWND, including after a rebuild.
+        let name = if matches!(item.widget, Widget::Mute) {
+            get(MUTE_LABEL)
+        } else {
+            &item.text
+        };
         let hwnd = unsafe {
             wm::CreateWindowExW(
                 wm::WINDOW_EX_STYLE::default(),
                 class,
-                &HSTRING::from(&item.text),
+                &HSTRING::from(name),
                 wm::WS_CHILD | wm::WINDOW_STYLE(style),
                 0,
                 0,
@@ -677,11 +737,15 @@ impl Surface {
                 None,
             )
         }?;
-        if matches!(item.widget, Widget::Theme(_))
-            && let Err(error) = install_theme_wheel_subclass(hwnd)
-        {
-            destroy(hwnd);
-            return Err(error);
+        if matches!(item.widget, Widget::Theme(_)) {
+            if let Err(error) = install_theme_wheel_subclass(hwnd) {
+                destroy(hwnd);
+                return Err(error);
+            }
+            // SAFETY: This Surface is fixed on the heap and owns the child for its lifetime.
+            if let Err(error) = unsafe { controls::install_theme_chrome(hwnd, self) } {
+                crate::log::write(&format!("Use native theme selector styling: {error}"));
+            }
         }
         Ok(hwnd)
     }
@@ -706,7 +770,9 @@ impl Surface {
                 |p| matches!((&p.widget,&item.widget),(Widget::Text(a),Widget::Text(b)) if a!=b),
             );
             if prior.is_none() || restyle || font_changed {
-                let theme = if look.dark {
+                let theme = if look.palette.high_contrast {
+                    PCWSTR::null()
+                } else if look.dark {
                     w!("DarkMode_Explorer")
                 } else {
                     w!("Explorer")
@@ -715,7 +781,7 @@ impl Surface {
                 send(hwnd, wm::WM_SETFONT, look.font(font).0 as usize, 1);
             }
             if prior.is_some_and(|p| p.text != item.text)
-                && !matches!(item.widget, Widget::Theme(_))
+                && !matches!(item.widget, Widget::Theme(_) | Widget::Mute)
             {
                 let _ = wm::SetWindowTextW(hwnd, &HSTRING::from(&item.text));
             }
@@ -747,17 +813,24 @@ impl Surface {
                     }
                 }
                 Widget::Theme(index) => {
+                    if prior.is_none() || restyle {
+                        send(
+                            hwnd,
+                            wm::CB_SETITEMHEIGHT,
+                            usize::MAX,
+                            scale(24, look.dpi) as isize,
+                        );
+                        send(hwnd, wm::CB_SETITEMHEIGHT, 0, scale(32, look.dpi) as isize);
+                    }
                     if prior.is_none() {
-                        for key in [
-                            "ThemeSystem.Content",
-                            "ThemeLight.Content",
-                            "ThemeDark.Content",
-                        ] {
+                        for key in THEME_STRINGS {
                             let text = HSTRING::from(get(key));
                             send(hwnd, wm::CB_ADDSTRING, 0, text.as_ptr() as isize);
                         }
                     }
-                    send(hwnd, wm::CB_SETCURSEL, *index, 0);
+                    if send(hwnd, wm::CB_GETCURSEL, 0, 0) != *index as isize {
+                        send(hwnd, wm::CB_SETCURSEL, *index, 0);
+                    }
                 }
                 _ => {}
             }
@@ -772,7 +845,10 @@ impl Surface {
             .find(|c| c.hwnd == handle)
             .map(|c| c.item.widget.clone());
         let action = match (widget, code) {
-            (Some(Widget::Button(a) | Widget::Check(_, a)), wm::BN_CLICKED) => a,
+            (
+                Some(Widget::Button(a) | Widget::AccentButton(a) | Widget::Check(_, a)),
+                wm::BN_CLICKED,
+            ) => a,
             (Some(Widget::Mute), wm::BN_CLICKED) => {
                 let current = self.model.borrow().volume;
                 let value = if current > 0 {
@@ -883,6 +959,55 @@ impl Surface {
             }
         }
     }
+
+    /// # Safety
+    /// The draw item and paint DC belong to the current WM_DRAWITEM message.
+    unsafe fn draw_item(&self, draw: &DRAWITEMSTRUCT) -> bool {
+        let children = self.children.borrow();
+        let Some(child) = children.iter().find(|c| c.hwnd == draw.hwndItem) else {
+            return false;
+        };
+        let look = self.look.borrow();
+        let item = &child.item;
+        let rect = &draw.rcItem;
+        // SAFETY: The driver supplied the DC and control bounds for this message.
+        unsafe {
+            if draw.CtlType == ODT_COMBOBOX && matches!(item.widget, Widget::Theme(_)) {
+                let text = THEME_STRINGS
+                    .get(draw.itemID as usize)
+                    .map_or("", |key| get(key));
+                let in_field = draw.itemState.0 & ODS_COMBOBOXEDIT.0 != 0;
+                let selected = draw.itemState.0 & ODS_SELECTED.0 != 0;
+                let focused = draw.itemState.0 & ODS_FOCUS.0 != 0;
+                look.combo_label(draw.hDC, rect, text, in_field, selected, focused);
+                return true;
+            }
+            if draw.CtlType != ODT_STATIC {
+                return false;
+            }
+            match item.widget {
+                Widget::Icon(icon) => {
+                    FillRect(
+                        draw.hDC,
+                        rect,
+                        look.color_control(draw.hDC, item.card, false),
+                    );
+                    let ink = if item.card {
+                        look.palette.accent
+                    } else {
+                        look.palette.caption
+                    };
+                    look.draw_icon(draw.hDC, icon, rect, ink);
+                }
+                Widget::Text(font) => look.label(draw.hDC, rect, &item.text, font, item.card),
+                Widget::VolumeLabel => {
+                    look.label(draw.hDC, rect, &item.text, Font::Body, item.card)
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
 }
 
 fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -974,6 +1099,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             wm::WM_SIZE => {
                 s.reflow_later();
             }
+            wm::WM_SETTINGCHANGE | wm::WM_SYSCOLORCHANGE | wm::WM_DWMCOLORIZATIONCOLORCHANGED => {
+                s.appearance_dirty.set(true);
+                s.reflow_later();
+            }
             REFLOW => {
                 s.pending_reflow.set(false);
                 if s.visible() {
@@ -1004,7 +1133,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 unsafe {
                     let dpi = GetDpiForWindow(hwnd).max(96);
                     (*(l.0 as *mut wm::MINMAXINFO)).ptMinTrackSize = POINT {
-                        x: scale(340, dpi),
+                        x: scale(360, dpi),
                         y: scale(260, dpi),
                     };
                 }
@@ -1029,15 +1158,54 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 }
                 return LRESULT(0);
             }
-            wm::WM_CTLCOLORSTATIC | wm::WM_CTLCOLORBTN | wm::WM_CTLCOLOREDIT => {
+            wm::WM_CTLCOLORSTATIC
+            | wm::WM_CTLCOLORBTN
+            | wm::WM_CTLCOLOREDIT
+            | wm::WM_CTLCOLORLISTBOX => {
                 let children = s.children.borrow();
                 let item = children.iter().find(|c| c.hwnd.0 as isize == l.0);
                 let brush = s.look.borrow().color_control(
                     HDC(w.0 as *mut c_void),
-                    item.is_some_and(|c| c.item.card),
+                    msg == wm::WM_CTLCOLORLISTBOX || item.is_some_and(|c| c.item.card),
                     item.is_some_and(|c| matches!(c.item.widget, Widget::Text(Font::Caption))),
                 );
                 return LRESULT(brush.0 as isize);
+            }
+            wm::WM_DRAWITEM => {
+                // SAFETY: USER32 supplies one DRAWITEMSTRUCT with a live paint DC for this call.
+                if let Some(draw) = unsafe { (l.0 as *const DRAWITEMSTRUCT).as_ref() }
+                    && unsafe { s.draw_item(draw) }
+                {
+                    return LRESULT(1);
+                }
+            }
+            wm::WM_MEASUREITEM => {
+                // SAFETY: USER32 gives the owner a writable MEASUREITEMSTRUCT.
+                if let Some(info) = unsafe { (l.0 as *mut MEASUREITEMSTRUCT).as_mut() }
+                    && info.CtlType == ODT_COMBOBOX
+                {
+                    info.itemHeight = scale(32, s.look.borrow().dpi) as u32;
+                    return LRESULT(1);
+                }
+            }
+            wm::WM_NOTIFY => {
+                // SAFETY: USER32's same-thread notification contains at least NMHDR.
+                if let Some(header) = unsafe { (l.0 as *const NMHDR).as_ref() }
+                    && header.code == NM_CUSTOMDRAW
+                    && let Some(child) = s
+                        .children
+                        .borrow()
+                        .iter()
+                        .find(|c| c.hwnd == header.hwndFrom)
+                {
+                    // SAFETY: This is a recognized native child's custom-draw message.
+                    let notice = unsafe { &*(l.0 as *const NMCUSTOMDRAW) };
+                    if let Some(result) = unsafe {
+                        controls::custom_draw(child.hwnd, notice, &child.item, &s.look.borrow())
+                    } {
+                        return result;
+                    }
+                }
             }
             wm::WM_COMMAND => {
                 s.command(HWND(l.0 as *mut c_void), (w.0 >> 16) as u32);
@@ -1099,7 +1267,9 @@ mod tests {
         let ui = Ui::new()?;
         let settings = &ui.settings;
         settings.render();
-        let startup = child(settings, |i| i.text == get("StartupHeader.Text"));
+        let startup = child(settings, |i| {
+            matches!(i.widget, Widget::Check(_, Action::Startup(_)))
+        });
         let theme = child(settings, |i| matches!(i.widget, Widget::Theme(_)));
         let bounds = |hwnd| {
             let mut rect = RECT::default();
@@ -1200,7 +1370,9 @@ mod tests {
         assert!(!ui.flyout.visible() && !ui.settings.visible());
 
         let settings = &ui.settings;
-        let startup = child(settings, |i| i.text == get("StartupHeader.Text"));
+        let startup = child(settings, |i| {
+            matches!(i.widget, Widget::Check(_, Action::Startup(_)))
+        });
         send(startup, wm::BM_CLICK, 0, 0);
         let theme = child(settings, |i| matches!(i.widget, Widget::Theme(_)));
         send(theme, wm::CB_SETCURSEL, 2, 0);
@@ -1248,7 +1420,7 @@ mod tests {
         });
         ui.flyout.render();
         let on = child(&ui.flyout, |i| {
-            matches!(i.widget, Widget::Button(Action::TurnOnBluetooth))
+            matches!(i.widget, Widget::AccentButton(Action::TurnOnBluetooth))
         });
         send(on, wm::BM_CLICK, 0, 0);
         let add = child(&ui.flyout, |i| i.text == get("AddDeviceButton.Content"));

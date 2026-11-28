@@ -7,6 +7,10 @@ const SOUND: &str = "ms-settings:sound";
 const PAIR: &str = "ms-settings-connectabledevices:devicediscovery";
 const CREDIT: &str = "https://github.com/ysc3839/AudioPlaybackConnector";
 const CLI: &str = "SoundBridge.exe --open\r\nSoundBridge.exe --connect \"vivo X200\"\r\nSoundBridge.exe --disconnect [\"vivo X200\"]\r\nSoundBridge.exe --exit\r\nSoundBridge.exe --background";
+const CONTROL_HEIGHT: i32 = 32;
+const CARD_INSET: i32 = 14;
+const ROW_ICON_SIZE: i32 = 20;
+const ROW_ICON_SPACE: i32 = 34;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Font {
@@ -15,6 +19,27 @@ pub(super) enum Font {
     Strong,
     Heading,
     Mono,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Icon {
+    Phone,
+    Bluetooth,
+    Startup,
+    Restore,
+    Bell,
+    Theme,
+    Volume,
+    Pin,
+    Info,
+    Link,
+    Terminal,
+    Settings,
+    Power,
+    Mute,
+    VolumeLow,
+    VolumeMedium,
+    VolumeHigh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,8 +64,10 @@ impl Bounds {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Widget {
     Logo,
+    Icon(Icon),
     Text(Font),
     Button(Action),
+    AccentButton(Action),
     Check(bool, Action),
     Mute,
     VolumeLabel,
@@ -55,7 +82,9 @@ impl Widget {
         // A pending click must never be transferred to a different device if the
         // watcher inserts/removes a row while the user's mouse button is down.
         match (self, next) {
-            (Self::Button(a), Self::Button(b)) => a == b,
+            (Self::Button(a) | Self::AccentButton(a), Self::Button(b) | Self::AccentButton(b)) => {
+                a == b
+            }
             (Self::Check(_, Action::Pin(a)), Self::Check(_, Action::Pin(b))) => a == b,
             (Self::Check(_, a), Self::Check(_, b)) => {
                 std::mem::discriminant(a) == std::mem::discriminant(b)
@@ -106,6 +135,15 @@ impl<'a> Page<'a> {
         });
     }
 
+    fn icon(&mut self, icon: Icon, x: i32, y: i32) {
+        self.item(
+            Bounds::new(x, y, ROW_ICON_SIZE, ROW_ICON_SIZE),
+            Widget::Icon(icon),
+            "",
+            true,
+        );
+    }
+
     // Measure with the same font and width that the native child window will use.
     fn paragraph(&mut self, text: &str, font: Font, x: i32, y: i32, width: i32, card: bool) -> i32 {
         let h = (self.measure)(text, font, width).max(16);
@@ -117,7 +155,7 @@ impl<'a> Page<'a> {
         self.layout
             .cards
             .push(Bounds::new(self.margin, top, self.width, end - top));
-        end + 7
+        end + 4
     }
 
     fn section(&mut self, title: &str, y: i32) -> i32 {
@@ -125,39 +163,56 @@ impl<'a> Page<'a> {
             get(title),
             Font::Strong,
             self.margin + 1,
-            y + 12,
+            y + 14,
             self.width - 2,
             false,
         ) + 8
     }
 
-    fn setting(&mut self, y: i32, title: &str, description: &str, widget: Option<Widget>) -> i32 {
-        let x = self.margin + 14;
-        let w = self.width - 28;
-        let mut next = y + 10;
-        match &widget {
-            Some(control @ (Widget::Check(..) | Widget::Button(_))) => {
-                self.item(
-                    Bounds::new(x, next, w, 28),
-                    control.clone(),
-                    get(title),
-                    true,
-                );
-                next += 32;
-            }
-            _ => next = self.paragraph(get(title), Font::Strong, x, next, w, true) + 3,
-        }
-        next = self.paragraph(get(description), Font::Caption, x, next, w, true);
-        if let Some(Widget::Theme(i)) = widget {
+    fn setting(
+        &mut self,
+        top: i32,
+        icon: Icon,
+        title: &str,
+        description: &str,
+        control: Option<Widget>,
+    ) -> i32 {
+        let inset = self.margin + CARD_INSET;
+        let x = inset + ROW_ICON_SPACE;
+        let right = self.margin + self.width - CARD_INSET;
+        let control_width = match &control {
+            Some(Widget::Theme(_)) => 168,
+            Some(Widget::Check(..)) => 50,
+            Some(_) => 44,
+            None => 0,
+        };
+        let stacked = control_width > 80 && right - x - control_width < 190;
+        let text_width = right
+            - x
+            - if control_width != 0 && !stacked {
+                control_width + 14
+            } else {
+                0
+            };
+        let body_y = top + 12;
+        let caption_y = self.paragraph(title, Font::Body, x, body_y, text_width, true) + 2;
+        let mut bottom = self.paragraph(description, Font::Caption, x, caption_y, text_width, true);
+        self.icon(icon, inset, body_y + 4);
+        if let Some(widget) = control {
+            let y = if stacked {
+                bottom + 8
+            } else {
+                body_y + (bottom - body_y - CONTROL_HEIGHT).max(0) / 2
+            };
             self.item(
-                Bounds::new(x, next + 6, w.min(220), 28),
-                Widget::Theme(i),
-                get(title),
+                Bounds::new(right - control_width, y, control_width, CONTROL_HEIGHT),
+                widget,
+                title,
                 true,
             );
-            next += 34;
+            bottom = bottom.max(y + CONTROL_HEIGHT);
         }
-        self.card(y, next + 10)
+        self.card(top, bottom + 12)
     }
 }
 
@@ -171,10 +226,11 @@ pub(super) const fn volume_glyph(level: u8) -> &'static str {
 }
 
 pub(super) fn flyout(m: &Model, width: i32, measure: &dyn Fn(&str, Font, i32) -> i32) -> Layout {
-    let mut p = Page::new(width, 12, measure);
-    let x = p.margin + 10;
-    let w = p.width - 20;
-    let mut y = 12;
+    let mut p = Page::new(width, 16, measure);
+    let left = p.margin;
+    let right = left + p.width;
+    let x = left + CARD_INSET;
+    let w = p.width - 2 * CARD_INSET;
     let mut online = m.devices.iter().filter(|device| device.connected);
     let subtitle = match (online.next(), online.next()) {
         (None, _) => get("Flyout_Subtitle_Idle").to_owned(),
@@ -182,120 +238,180 @@ pub(super) fn flyout(m: &Model, width: i32, measure: &dyn Fn(&str, Font, i32) ->
         _ => get("Flyout_Subtitle_Many").replace("{0}", &(online.count() + 2).to_string()),
     };
     p.item(
-        Bounds::new(x, y, 32, 32),
+        Bounds::new(left, 17, 34, 34),
         Widget::Logo,
         "SoundBridge",
         false,
     );
-    p.paragraph("SoundBridge", Font::Strong, x + 40, y + 5, w - 128, false);
+    let heading_width = p.width - 94;
+    let subtitle_y = p.paragraph(
+        "SoundBridge",
+        Font::Strong,
+        left + 46,
+        16,
+        heading_width,
+        false,
+    );
+    let mut y = p
+        .paragraph(
+            &subtitle,
+            Font::Caption,
+            left + 46,
+            subtitle_y + 2,
+            heading_width,
+            false,
+        )
+        .max(53)
+        + 10;
     p.item(
-        Bounds::new(x + w - 84, y, 84, 29),
+        Bounds::new(right - 38, 16, 38, 36),
         Widget::Button(Action::Settings),
         get("Menu_Settings"),
         false,
     );
-    y = p.paragraph(&subtitle, Font::Caption, x, y + 31, w, false) + 12;
     if m.bluetooth_off {
-        let top = y;
-        y = p.paragraph(
-            get("BluetoothOffBar.Title"),
-            Font::Strong,
-            x,
-            y + 10,
-            w,
-            true,
-        ) + 3;
-        y = p.paragraph(get("BluetoothOffBar.Message"), Font::Caption, x, y, w, true) + 7;
-        p.item(
-            Bounds::new(x, y, 104, 28),
-            Widget::Button(Action::TurnOnBluetooth),
-            get("BluetoothOnButton.Content"),
-            true,
+        y = flyout_notice(
+            &mut p,
+            y,
+            Icon::Bluetooth,
+            "BluetoothOffBar.Title",
+            "BluetoothOffBar.Message",
+            "BluetoothOnButton.Content",
+            Widget::AccentButton(Action::TurnOnBluetooth),
         );
-        y = p.card(top, y + 38);
     }
     if m.devices.is_empty() {
-        let top = y;
-        y = p.paragraph(get("EmptyTitle.Text"), Font::Strong, x, y + 14, w, true) + 4;
-        y = p.paragraph(get("EmptyBody.Text"), Font::Body, x, y, w, true) + 10;
-        p.item(
-            Bounds::new(x, y, 132, 30),
-            Widget::Button(Action::OpenUri(PAIR)),
-            get("AddDeviceButton.Content"),
-            true,
+        let pair = if m.bluetooth_off {
+            Widget::Button(Action::OpenUri(PAIR))
+        } else {
+            Widget::AccentButton(Action::OpenUri(PAIR))
+        };
+        y = flyout_notice(
+            &mut p,
+            y,
+            Icon::Phone,
+            "EmptyTitle.Text",
+            "EmptyBody.Text",
+            "AddDeviceButton.Content",
+            pair,
         );
-        y = p.card(top, y + 42);
     } else {
-        y = p.paragraph(get("PairedHeader.Text"), Font::Caption, x, y, w, false) + 6;
+        y = p.paragraph(
+            get("PairedHeader.Text"),
+            Font::Strong,
+            left,
+            y + 6,
+            right - left,
+            false,
+        ) + 7;
+        let mut primary_available = !m.bluetooth_off;
         for d in &m.devices {
             let top = y;
-            y = p.paragraph(&d.name, Font::Strong, x, y + 8, w, true) + 2;
-            y = p.paragraph(&d.status, Font::Caption, x, y, w, true) + 4;
+            let row_x = x + ROW_ICON_SPACE;
+            let action_width = 100;
+            let text_width = w - ROW_ICON_SPACE - action_width - 12;
+            p.icon(Icon::Phone, x, top + 13);
+            y = p.paragraph(&d.name, Font::Strong, row_x, top + 10, text_width, true) + 3;
+            y = p.paragraph(&d.status, Font::Caption, row_x, y, text_width, true);
+            let action = Action::ToggleDevice(d.id.clone());
+            let button = if primary_available && d.action == get("Action_Connect") {
+                primary_available = false;
+                Widget::AccentButton(action)
+            } else {
+                Widget::Button(action)
+            };
             p.item(
-                Bounds::new(x, y, w - 108, 28),
+                Bounds::new(x + w - action_width, top + 12, action_width, CONTROL_HEIGHT),
+                button,
+                &d.action,
+                true,
+            );
+            y = y.max(top + 12 + CONTROL_HEIGHT);
+            p.item(
+                Bounds::new(row_x, y + 1, text_width, 26),
                 Widget::Check(d.pinned, Action::Pin(d.id.clone())),
                 get("AutoConnectHeader.Text"),
                 true,
             );
-            p.item(
-                Bounds::new(x + w - 104, y, 104, 28),
-                Widget::Button(Action::ToggleDevice(d.id.clone())),
-                &d.action,
-                true,
-            );
-            y = p.card(top, y + 36);
+            y = p.card(top, y + 34);
         }
     }
     if m.devices.iter().any(|d| d.connected) {
+        let top = y + 7;
         y = p.paragraph(
             get("PhoneVolumeHeader.Text"),
-            Font::Caption,
+            Font::Body,
             x,
-            y + 6,
+            top + 11,
             w,
-            false,
-        ) + 4;
+            true,
+        ) + 5;
         p.item(
-            Bounds::new(x, y, 40, 29),
+            Bounds::new(x, y, 38, CONTROL_HEIGHT),
             Widget::Mute,
             volume_glyph(m.volume),
-            false,
+            true,
         );
         p.item(
-            Bounds::new(x + 48, y, w - 94, 29),
+            Bounds::new(x + 46, y, w - 104, CONTROL_HEIGHT),
             Widget::Slider(m.volume),
             get("PhoneVolumeHeader.Text"),
-            false,
+            true,
         );
         p.item(
-            Bounds::new(x + w - 39, y + 5, 39, 24),
+            Bounds::new(x + w - 46, y + 8, 46, 22),
             Widget::VolumeLabel,
             &format!("{}%", m.volume),
-            false,
+            true,
         );
-        y += 35;
+        y = p.card(top, y + CONTROL_HEIGHT + 9);
     }
-    y += 8;
+    y += 10;
+    let bluetooth_width = (p.width - 180).min(116);
     p.item(
-        Bounds::new(x, y, 100, 29),
+        Bounds::new(left, y, bluetooth_width, CONTROL_HEIGHT),
         Widget::Button(Action::OpenUri(BLUETOOTH)),
         get("FooterBluetooth.Text"),
         false,
     );
     p.item(
-        Bounds::new(x + 106, y, 76, 29),
+        Bounds::new(left + bluetooth_width + 8, y, 86, CONTROL_HEIGHT),
         Widget::Button(Action::OpenUri(SOUND)),
         get("FooterSound.Text"),
         false,
     );
     p.item(
-        Bounds::new(x + w - 65, y, 65, 29),
+        Bounds::new(right - 76, y, 76, CONTROL_HEIGHT),
         Widget::Button(Action::Exit),
         get("Menu_Exit"),
         false,
     );
-    p.layout.height = y + 41;
+    p.layout.height = y + CONTROL_HEIGHT + 16;
     p.layout
+}
+
+fn flyout_notice(
+    p: &mut Page<'_>,
+    top: i32,
+    icon: Icon,
+    title: &str,
+    description: &str,
+    action_text: &str,
+    button: Widget,
+) -> i32 {
+    let inset = p.margin + CARD_INSET;
+    let x = inset + ROW_ICON_SPACE;
+    let w = p.width - 2 * CARD_INSET - ROW_ICON_SPACE;
+    p.icon(icon, inset, top + 14);
+    let y = p.paragraph(get(title), Font::Strong, x, top + 12, w, true) + 4;
+    let y = p.paragraph(get(description), Font::Caption, x, y, w, true) + 8;
+    p.item(
+        Bounds::new(x, y, 124, CONTROL_HEIGHT),
+        button,
+        get(action_text),
+        true,
+    );
+    p.card(top, y + CONTROL_HEIGHT + 12)
 }
 
 pub(super) fn settings(
@@ -304,39 +420,50 @@ pub(super) fn settings(
     measure: &dyn Fn(&str, Font, i32) -> i32,
     message_hidden: bool,
 ) -> Layout {
-    let mut p = Page::new(width, ((width - 760) / 2).max(20), measure);
-    let x = p.margin + 14;
-    let w = p.width - 28;
+    let mut p = Page::new(width, ((width - 768) / 2).max(24), measure);
+    let inset = p.margin + CARD_INSET;
+    let x = inset + ROW_ICON_SPACE;
+    let w = p.width - 2 * CARD_INSET - ROW_ICON_SPACE;
+    let right = x + w;
     let mut y = p.paragraph(
         get("SettingsHeading.Text"),
         Font::Heading,
         p.margin,
-        16,
+        21,
         p.width,
         false,
     );
     y = p.section("GeneralHeader.Text", y);
-    for (title, desc, value, action) in [
+    for (icon, title, desc, value, action) in [
         (
+            Icon::Startup,
             "StartupHeader.Text",
             "StartupDescription.Text",
             m.startup,
             Action::Startup(!m.startup),
         ),
         (
+            Icon::Restore,
             "RestoreHeader.Text",
             "RestoreDescription.Text",
             m.restore,
             Action::Restore(!m.restore),
         ),
         (
+            Icon::Bell,
             "NotifyHeader.Text",
             "NotifyDescription.Text",
             m.notifications,
             Action::Notifications(!m.notifications),
         ),
     ] {
-        y = p.setting(y, title, desc, Some(Widget::Check(value, action)));
+        y = p.setting(
+            y,
+            icon,
+            get(title),
+            get(desc),
+            Some(Widget::Check(value, action)),
+        );
     }
     let theme = match m.theme.as_str() {
         "Light" => 1,
@@ -345,78 +472,95 @@ pub(super) fn settings(
     };
     y = p.setting(
         y,
-        "ThemeHeader.Text",
-        "ThemeDescription.Text",
+        Icon::Theme,
+        get("ThemeHeader.Text"),
+        get("ThemeDescription.Text"),
         Some(Widget::Theme(theme)),
     );
     y = p.section("VolumeHeader.Text", y);
     y = p.setting(
         y,
-        "LockVolumeHeader.Text",
-        "LockVolumeDescription.Text",
+        Icon::Volume,
+        get("LockVolumeHeader.Text"),
+        get("LockVolumeDescription.Text"),
         Some(Widget::Check(
             m.lock_volume,
             Action::LockVolume(!m.lock_volume),
         )),
     );
+
     let top = y;
-    y = p.paragraph(
-        get("AbsoluteVolumeHeader.Text"),
-        Font::Strong,
-        x,
-        y + 10,
-        w,
-        true,
-    ) + 3;
-    y = p.paragraph(
-        get("AbsoluteVolumeDescription.Text"),
-        Font::Caption,
-        x,
-        y,
-        w,
-        true,
-    ) + 6;
+    let state_y = {
+        p.icon(Icon::Bluetooth, inset, top + 16);
+        y = p.paragraph(
+            get("AbsoluteVolumeHeader.Text"),
+            Font::Body,
+            x,
+            y + 12,
+            w,
+            true,
+        ) + 2;
+        p.paragraph(
+            get("AbsoluteVolumeDescription.Text"),
+            Font::Caption,
+            x,
+            y,
+            w,
+            true,
+        ) + 8
+    };
     let (state, button) = if m.absolute_disabled {
         ("AbsoluteVolume_StateOff", "AbsoluteVolume_Restore")
     } else {
         ("AbsoluteVolume_StateOn", "AbsoluteVolume_Disable")
     };
-    y = p.paragraph(get(state), Font::Body, x, y, w, true) + 6;
+    y = p.paragraph(get(state), Font::Caption, x, state_y + 6, w - 118, true);
     p.item(
-        Bounds::new(x, y, 120, 28),
+        Bounds::new(right - 104, state_y, 104, CONTROL_HEIGHT),
         Widget::Button(Action::ToggleAbsolute),
         get(button),
         true,
     );
-    y += 34;
+    y = y.max(state_y + CONTROL_HEIGHT);
     if !message_hidden && !m.absolute_message.is_empty() {
+        let message_y = y + 7;
         y = p
-            .paragraph(&m.absolute_message, Font::Strong, x, y, w - 32, true)
-            .max(y + 26);
+            .paragraph(
+                &m.absolute_message,
+                Font::Strong,
+                x,
+                message_y + 3,
+                w - 40,
+                true,
+            )
+            .max(message_y + 28);
         p.item(
-            Bounds::new(x + w - 26, y - 26, 26, 26),
+            Bounds::new(right - 28, message_y, 28, 28),
             Widget::DismissMessage,
             "×",
             true,
         );
     }
-    y = p.card(top, y + 8);
+    y = p.card(top, y + 12);
     y = p.section("DevicesHeader.Text", y);
     y = p.setting(
         y,
-        "AutoConnectHeader.Text",
-        "AutoConnectDescription.Text",
+        Icon::Pin,
+        get("AutoConnectHeader.Text"),
+        get("AutoConnectDescription.Text"),
         None,
     );
     y = p.setting(
         y,
-        "BluetoothHeader.Text",
-        "BluetoothDescription.Text",
+        Icon::Bluetooth,
+        get("BluetoothHeader.Text"),
+        get("BluetoothDescription.Text"),
         Some(Widget::Button(Action::OpenUri(BLUETOOTH))),
     );
     y = p.section("HelpHeader.Text", y);
     let top = y;
-    y = p.paragraph(get("TipsHeader.Text"), Font::Strong, x, y + 10, w, true);
+    p.icon(Icon::Info, inset, y + 15);
+    y = p.paragraph(get("TipsHeader.Text"), Font::Body, x, y + 12, w, true);
     for key in [
         "Tip1.Text",
         "Tip2.Text",
@@ -424,15 +568,16 @@ pub(super) fn settings(
         "Tip4.Text",
         "Tip5.Text",
     ] {
-        y = p.paragraph(get(key), Font::Caption, x, y + 6, w, true);
+        y = p.paragraph(get(key), Font::Caption, x, y + 5, w, true);
     }
-    y = p.card(top, y + 12);
+    y = p.card(top, y + 14);
     let top = y;
+    p.icon(Icon::Terminal, inset, y + 15);
     y = p.paragraph(
         get("CommandLineHeader.Text"),
-        Font::Strong,
+        Font::Body,
         x,
-        y + 10,
+        y + 12,
         w,
         true,
     ) + 3;
@@ -443,26 +588,30 @@ pub(super) fn settings(
         y,
         w,
         true,
-    ) + 6;
-    let cli_height = (measure)(CLI, Font::Mono, w - 8) + 8;
+    ) + 8;
+    let cli_height = (measure)(CLI, Font::Mono, w - 8) + 9;
     p.item(
         Bounds::new(x, y, w, cli_height),
         Widget::ReadOnly,
         CLI,
         true,
     );
-    y = p.card(top, y + cli_height + 10);
+    y = p.card(top, y + cli_height + 12);
     y = p.section("AboutHeader.Text", y);
-    let top = y;
-    y = p.paragraph("SoundBridge", Font::Strong, x, y + 10, w, true) + 2;
-    y = p.paragraph(env!("CARGO_PKG_VERSION"), Font::Caption, x, y, w, true);
-    y = p.card(top, y + 10);
     y = p.setting(
         y,
-        "CreditHeader.Text",
-        "CreditDescription.Text",
+        Icon::Info,
+        "SoundBridge",
+        env!("CARGO_PKG_VERSION"),
+        None,
+    );
+    y = p.setting(
+        y,
+        Icon::Link,
+        get("CreditHeader.Text"),
+        get("CreditDescription.Text"),
         Some(Widget::Button(Action::OpenUri(CREDIT))),
     );
-    p.layout.height = y + 16;
+    p.layout.height = y + 18;
     p.layout
 }

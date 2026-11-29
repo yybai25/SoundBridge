@@ -7,4 +7,4 @@ mod tray;
 
 pub(crate) use notifications::{Notifications, ToastAction, toast_activation};
 pub(crate) use startup::{migrate_startup, set_startup, startup_enabled};
-pub(crate) use tray::{TRAY_CALLBACK, Tray, TrayEvent, system_dark};
+pub(crate) use tray::{TrayIcons, tooltip};

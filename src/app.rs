@@ -4,34 +4,55 @@ use crate::{
     host::{self, Event},
     log,
     settings::{self, Settings},
-    shell::{self, Notifications, ToastAction, Tray, TrayEvent},
+    shell::{self, Notifications, ToastAction, TrayIcons},
     strings::get,
-    ui::{Action, DeviceRow, Model, Ui},
+    ui::{Action, DeviceRow, Model, Panel, PanelWindow, SettingsPage, WindowInput},
 };
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     io,
     path::PathBuf,
+    rc::Rc,
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::{
-            Shell::ShellExecuteW,
-            WindowsAndMessaging::{DispatchMessageW, SW_SHOWNORMAL, TranslateMessage, WM_QUIT},
-        },
+        Foundation::{HWND, RECT},
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
     core::{HSTRING, w},
 };
+use windows_reactor::{
+    Application, ApplicationContext, ApplicationView, ApplicationViewContext, Key, LocalSender,
+    Menu, MenuItem, NotifyIcon, ScreenPoint,
+};
 
 const SAVE_AFTER_DRAG: Duration = Duration::from_millis(600);
+const PANEL: &str = "panel";
+const SETTINGS: &str = "settings";
+
+pub(crate) struct Launch {
+    app: RefCell<Option<App>>,
+    arguments: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Message {
+    Host,
+    Tray(ScreenPoint),
+    Menu(Key),
+    Action(Action),
+}
 
 pub(crate) struct App {
     backend: Backend,
-    tray: Tray,
-    ui: Ui,
+    wake: host::Wake,
+    icons: TrayIcons,
+    panel: PanelWindow,
+    anchor: Option<RECT>,
+    sender: Option<Rc<LocalSender<Message>>>,
     notifications: Option<Notifications>,
     settings: Settings,
     folder: PathBuf,
@@ -41,6 +62,7 @@ pub(crate) struct App {
     elevation: Option<Receiver<Option<bool>>>,
     save_after: Option<Instant>,
     quitting: bool,
+    volume_before_mute: u8,
 }
 
 impl App {
@@ -67,17 +89,22 @@ impl App {
         } else {
             &[]
         };
+        let icons = TrayIcons::load(&folder)?;
+        let wake = host::Wake::new(hwnd);
         let backend = Backend::new(
             &settings.auto_connect_devices,
             restore,
             settings.phone_volume,
             settings.lock_master_volume,
-            host::Wake::current(),
+            wake,
         )?;
-        let mut app = Self {
+        Ok(Self {
             backend,
-            tray: Tray::new(hwnd),
-            ui: Ui::new()?,
+            wake,
+            icons,
+            panel: PanelWindow::default(),
+            anchor: None,
+            sender: None,
             notifications,
             settings,
             folder,
@@ -87,22 +114,20 @@ impl App {
             elevation: None,
             save_after: None,
             quitting: false,
-        };
-        app.refresh();
-        if !app.settings.first_run_completed {
-            app.settings.first_run_completed = true;
-            app.save();
-            app.toast(
-                "first-run",
-                get("Toast_FirstRun_Title"),
-                get("Toast_FirstRun_Body"),
-                None,
-            );
-        }
-        Ok(app)
+            volume_before_mute: 100,
+        })
     }
 
-    pub(crate) fn activate(&mut self, args: &[String], redirected: bool) {
+    pub(crate) fn run(self, arguments: Vec<String>) -> io::Result<()> {
+        let result = windows_reactor::App::run_application::<Self>(Launch {
+            app: RefCell::new(Some(self)),
+            arguments,
+        });
+        host::set_notifier(None);
+        result.map_err(io::Error::other)
+    }
+
+    fn activate(&mut self, args: &[String], redirected: bool, context: &ApplicationContext<Self>) {
         if args
             .first()
             .is_some_and(|s| s.eq_ignore_ascii_case("--toast-uri"))
@@ -111,7 +136,7 @@ impl App {
                 && let Some(action) = shell::toast_activation(uri)
             {
                 match action {
-                    ToastAction::Open => self.ui.show_flyout(self.tray.icon_rect()),
+                    ToastAction::Open => context.show_window(PANEL),
                     ToastAction::Disconnect(tag) => {
                         let mut known = self
                             .backend
@@ -136,82 +161,52 @@ impl App {
             self.backend.request_connect(query);
         }
         if cmd.should_open(redirected) {
-            self.ui.show_flyout(self.tray.icon_rect());
+            context.show_window(PANEL);
         }
         self.quitting |= cmd.exit;
     }
 
-    pub(crate) fn run(&mut self) -> io::Result<()> {
-        let result = self.message_loop();
-        self.settings.last_session_devices = self
-            .backend
-            .devices()
-            .iter()
-            .filter(|d| d.state == DeviceState::Connected)
-            .map(|d| d.id.clone())
-            .collect();
-        self.save();
-        result
+    fn first_run(&mut self) {
+        if !self.settings.first_run_completed {
+            self.settings.first_run_completed = true;
+            self.save();
+            self.toast(
+                "first-run",
+                get("Toast_FirstRun_Title"),
+                get("Toast_FirstRun_Body"),
+                None,
+            );
+        }
     }
 
-    fn message_loop(&mut self) -> io::Result<()> {
-        while !self.quitting {
+    fn host_events(&mut self, context: &ApplicationContext<Self>) {
+        for event in host::take_events() {
+            match event {
+                Event::Activate(args) => self.activate(&args, true, context),
+                Event::Quit => self.quitting = true,
+                Event::ThemeChanged => {}
+            }
+            if self.quitting {
+                break;
+            }
+        }
+    }
+
+    fn drive(&mut self, context: &ApplicationContext<Self>) {
+        if self.quitting {
+            context.exit();
+        } else {
             self.tick();
             let deadline = self.backend.next_deadline();
             let deadline = self.save_after.map_or(deadline, |save| save.min(deadline));
-            if let Some(msg) = host::wait_until(deadline)? {
-                if msg.message == WM_QUIT {
-                    break;
-                }
-                if !self.ui.pre_translate(&msg) {
-                    // SAFETY: USER32 supplied this message; all windows dispatch on this thread.
-                    unsafe {
-                        let _ = TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
-                    }
-                }
+            if let Err(error) = self.wake.schedule(deadline) {
+                log::write(&format!("Schedule audio and settings updates: {error}"));
             }
-            for event in host::take_events() {
-                match event {
-                    Event::Activate(args) => self.activate(&args, true),
-                    Event::Shell(msg, wp, lp) => self.shell_message(msg, wp, lp),
-                    Event::Quit => self.quitting = true,
-                }
-                if self.quitting {
-                    break;
-                }
-            }
-            for action in self.ui.take_actions() {
-                if self.quitting {
-                    break;
-                }
-                self.action(action);
-            }
-        }
-        Ok(())
-    }
-
-    fn shell_message(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) {
-        match self.tray.on_message(msg, wp, lp) {
-            Some(TrayEvent::Invoked) => self.ui.toggle_flyout(self.tray.icon_rect()),
-            Some(TrayEvent::Menu(x, y)) => {
-                self.ui.dismiss();
-                let labels = ["Menu_Open", "Menu_Bluetooth", "Menu_Settings", "Menu_Exit"].map(get);
-                match self.tray.show_menu(x, y, labels) {
-                    1 => self.ui.show_flyout(self.tray.icon_rect()),
-                    2 => open_uri("ms-settings:bluetooth"),
-                    3 => self.show_settings(),
-                    4 => self.quitting = true,
-                    _ => {}
-                }
-            }
-            Some(TrayEvent::ThemeChanged) => self.refresh(),
-            None => {}
         }
     }
 
     fn tick(&mut self) {
-        let mut changed = self.backend.tick();
+        self.backend.tick();
         if let Some(result) = self.elevation.as_ref().and_then(|r| match r.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -226,14 +221,10 @@ impl App {
                     "AbsoluteVolume_Failed"
                 })
                 .into();
-                changed = true;
             }
         }
         if self.save_after.is_some_and(|time| Instant::now() >= time) {
             self.save();
-        }
-        if changed {
-            self.refresh();
         }
         let notices: Vec<_> = self.backend.drain_notices().collect();
         for notice in notices {
@@ -259,7 +250,7 @@ impl App {
                     }
                 }
                 Notice::OpenBluetoothSettings => {
-                    self.ui.dismiss();
+                    self.panel.dismiss();
                     open_uri("ms-settings:bluetooth");
                 }
                 _ => {}
@@ -275,22 +266,25 @@ impl App {
         }
     }
 
-    fn show_settings(&mut self) {
-        self.ui.dismiss();
+    fn show_settings(&mut self, context: &ApplicationContext<Self>) {
+        self.panel.dismiss();
         self.startup = shell::startup_enabled();
         self.absolute_disabled = audio::absolute_volume_disabled();
-        self.refresh();
-        self.ui.show_settings();
+        context.show_window(SETTINGS);
     }
 
-    fn action(&mut self, action: Action) {
+    fn action(&mut self, action: Action, context: &ApplicationContext<Self>) {
         match action {
             Action::ToggleDevice(id) => self.backend.toggle_device(&id),
-            Action::Pin(id) => {
-                let Some(device) = self.backend.devices().iter().find(|d| d.id == id) else {
+            Action::Pin(id, pinned) => {
+                if !self
+                    .backend
+                    .devices()
+                    .iter()
+                    .any(|device| device.id == id && device.auto_connect != pinned)
+                {
                     return;
-                };
-                let pinned = !device.auto_connect;
+                }
                 self.settings
                     .auto_connect_devices
                     .retain(|item| !item.eq_ignore_ascii_case(&id));
@@ -300,18 +294,23 @@ impl App {
                 self.backend.set_auto_connect(&id, pinned);
                 self.save();
             }
-            Action::Volume(value) => {
-                self.settings.phone_volume = f64::from(value.min(100)) / 100.;
-                self.backend.set_phone_volume(self.settings.phone_volume);
-                self.save_after = Some(Instant::now() + SAVE_AFTER_DRAG);
+            Action::Volume(value) => self.set_volume(value),
+            Action::ToggleMute => {
+                let volume = self.volume();
+                if volume == 0 {
+                    self.set_volume(self.volume_before_mute);
+                } else {
+                    self.volume_before_mute = volume;
+                    self.set_volume(0);
+                }
             }
             Action::TurnOnBluetooth => self.backend.turn_bluetooth_on(),
-            Action::Settings => return self.show_settings(),
-            Action::Exit => {
-                self.quitting = true;
-                return;
+            Action::Settings => self.show_settings(context),
+            Action::Exit => self.quitting = true,
+            Action::OpenUri(uri) => {
+                self.panel.dismiss();
+                open_uri(uri);
             }
-            Action::OpenUri(uri) => return open_uri(uri),
             Action::Startup(enable) => {
                 if let Err(e) = shell::set_startup(enable) {
                     log::write(&format!("Change startup setting: {e}"));
@@ -341,7 +340,7 @@ impl App {
                     let disabled = !self.absolute_disabled;
                     let (send, receive) = mpsc::channel();
                     self.elevation = Some(receive);
-                    let wake = host::Wake::current();
+                    let wake = self.wake;
                     std::thread::spawn(move || {
                         if send
                             .send(audio::set_absolute_volume_disabled(disabled))
@@ -352,8 +351,20 @@ impl App {
                     });
                 }
             }
+            Action::DismissPanel | Action::PanelConfigured => {}
         }
-        self.refresh();
+    }
+
+    fn volume(&self) -> u8 {
+        (self.settings.phone_volume * 100.)
+            .round_ties_even()
+            .clamp(0., 100.) as u8
+    }
+
+    fn set_volume(&mut self, value: u8) {
+        self.settings.phone_volume = f64::from(value.min(100)) / 100.;
+        self.backend.set_phone_volume(self.settings.phone_volume);
+        self.save_after = Some(Instant::now() + SAVE_AFTER_DRAG);
     }
 
     fn save(&mut self) {
@@ -363,39 +374,127 @@ impl App {
         }
     }
 
-    fn refresh(&mut self) {
-        let devices = self.backend.devices();
-        let names: Vec<_> = devices
+    fn model(&self) -> Model {
+        Model {
+            devices: self.backend.devices().iter().map(device_row).collect(),
+            bluetooth_off: self.backend.bluetooth_off(),
+            volume: self.volume(),
+            startup: self.startup,
+            restore: self.settings.restore_last_session,
+            notifications: self.settings.show_notifications,
+            lock_volume: self.settings.lock_master_volume,
+            theme: self.settings.theme.clone(),
+            absolute_disabled: self.absolute_disabled,
+            absolute_message: self.absolute_message.clone(),
+        }
+    }
+}
+
+impl Application for App {
+    type Input = Launch;
+    type Message = Message;
+
+    fn create(input: &Launch, context: &ApplicationContext<Self>) -> Self {
+        let mut app = input
+            .app
+            .borrow_mut()
+            .take()
+            .expect("Reactor takes ownership once");
+        let sender = Rc::new(context.sender());
+        app.sender = Some(Rc::clone(&sender));
+        host::set_notifier(Some(Box::new(move || sender.send(Message::Host))));
+        app.first_run();
+        app.activate(&input.arguments, false, context);
+        app.host_events(context);
+        app.drive(context);
+        app
+    }
+
+    fn update(&mut self, message: Message, context: &ApplicationContext<Self>) {
+        match message {
+            Message::Host => self.host_events(context),
+            Message::Tray(point) => {
+                self.anchor = Some(RECT {
+                    left: point.x,
+                    top: point.y,
+                    right: point.x,
+                    bottom: point.y,
+                });
+                if !self.panel.dismiss() && !self.panel.just_closed() {
+                    context.show_window(PANEL);
+                }
+            }
+            Message::Menu(key) if key == Key::from("panel") => context.show_window(PANEL),
+            Message::Menu(key) if key == Key::from("bluetooth") => {
+                self.action(Action::OpenUri("ms-settings:bluetooth"), context);
+            }
+            Message::Menu(key) if key == Key::from("settings") => self.show_settings(context),
+            Message::Menu(key) if key == Key::from("exit") => self.quitting = true,
+            Message::Menu(_) => {}
+            Message::Action(action) => self.action(action, context),
+        }
+        self.drive(context);
+    }
+
+    fn view(&self, _: &Launch, context: &ApplicationViewContext<Self>) -> ApplicationView {
+        let names: Vec<_> = self
+            .backend
+            .devices()
             .iter()
-            .filter(|d| d.state == DeviceState::Connected)
-            .map(|d| d.name.as_str())
+            .filter(|device| device.state == DeviceState::Connected)
+            .map(|device| device.name.as_str())
             .collect();
         let tooltip = if names.is_empty() {
             get("Tray_Idle").to_owned()
         } else {
             get("Tray_Connected").replace("{0}", &names.join(", "))
         };
-        self.tray.update(&tooltip, !names.is_empty());
-        let dark = match self.settings.theme.as_str() {
-            "Light" => false,
-            "Dark" => true,
-            _ => shell::system_dark(),
+        let menu = Menu::new(
+            [
+                MenuItem::item("panel", get("Menu_Open")),
+                MenuItem::item("bluetooth", get("Menu_Bluetooth")),
+                MenuItem::item("settings", get("Menu_Settings")),
+                MenuItem::separator("divider"),
+                MenuItem::item("exit", get("Menu_Exit")),
+            ],
+            context.callback(Message::Menu),
+        );
+        let input = WindowInput {
+            model: self.model(),
+            anchor: self.anchor,
+            panel_window: self.panel.clone(),
+            window_icon: self.icons.window.clone(),
+            sender: Rc::clone(
+                self.sender
+                    .as_ref()
+                    .expect("Reactor assigned the application sender"),
+            ),
         };
-        self.ui.update(Model {
-            devices: devices.iter().map(device_row).collect(),
-            bluetooth_off: self.backend.bluetooth_off(),
-            volume: (self.settings.phone_volume * 100.)
-                .round_ties_even()
-                .clamp(0., 100.) as u8,
-            startup: self.startup,
-            restore: self.settings.restore_last_session,
-            notifications: self.settings.show_notifications,
-            lock_volume: self.settings.lock_master_volume,
-            theme: self.settings.theme.clone(),
-            dark,
-            absolute_disabled: self.absolute_disabled,
-            absolute_message: self.absolute_message.clone(),
-        });
+        ApplicationView::new()
+            .notify_icon(
+                "tray",
+                NotifyIcon::new(self.icons.tray(!names.is_empty()))
+                    .tooltip(shell::tooltip(tooltip))
+                    .on_activate(context.callback(Message::Tray))
+                    .menu(menu),
+            )
+            .window::<Panel>(PANEL, input.clone())
+            .window::<SettingsPage>(SETTINGS, input)
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if self.sender.is_some() {
+            self.settings.last_session_devices = self
+                .backend
+                .devices()
+                .iter()
+                .filter(|device| device.state == DeviceState::Connected)
+                .map(|device| device.id.clone())
+                .collect();
+            self.save();
+        }
     }
 }
 

@@ -1,12 +1,12 @@
 # SoundBridge
 
 让手机的蓝牙音频从 Windows 11 电脑播放（蓝牙 A2DP 接收）。
-SoundBridge 用 Rust 实现，通过 Windows 的 `AudioPlaybackConnection` 接收音频，使用原生 Win32 窗口和 Core Audio。项目灵感来自 [AudioPlaybackConnector](https://github.com/ysc3839/AudioPlaybackConnector)。
+SoundBridge 用 Rust 实现，通过 Windows 的 `AudioPlaybackConnection` 接收音频，界面使用 `windows-reactor` 和原生 WinUI 3，音量由 Core Audio 控制。项目灵感来自 [AudioPlaybackConnector](https://github.com/ysc3839/AudioPlaybackConnector)。
 
 ## 功能
 
 - **托盘图标**：跟随系统深浅色，连接时图标点亮；右键菜单使用原生 Win11 菜单（支持深色模式）
-- **Windows 11 风格的弹出面板**实时列出已配对的设备，使用 Fluent 图标、圆角卡片和系统强调色
+- **托盘弹出面板**按需显示已配对的设备，使用 WinUI 3 控件，失焦时收起
 - **自动连接**：在设备旁勾选「自动连接」，设备进入范围后自动连接，失败时逐步延长重试间隔
 - **恢复上次连接**：启动时重连上次退出时已连接的设备
 - **蓝牙关闭提示**：面板内一键打开蓝牙
@@ -32,7 +32,7 @@ SoundBridge 用 Rust 实现，通过 Windows 的 `AudioPlaybackConnection` 接�
 
 ## 命令行
 
-命令会转发给已在运行的实例，可用于脚本、快捷方式或任务计划程序：
+首次运行时，SoundBridge 会驻留在托盘，点击图标打开面板。命令会转发给已在运行的实例，可用于脚本、快捷方式或任务计划程序。
 
 ```text
 SoundBridge.exe --open                  显示弹出面板
@@ -58,14 +58,14 @@ SoundBridge.exe --background            启动时不显示面板
 
 ## 构建
 
-在 Windows 上安装 Rust 1.88 或以上版本的 MSVC 工具链，以及带「使用 C++ 的桌面开发」和 Windows SDK 的 Visual Studio Build Tools。
+在 Windows 上安装 Rust 1.95 或以上版本的 MSVC 工具链，以及带「使用 C++ 的桌面开发」和 Windows SDK 的 Visual Studio Build Tools。
 
 ```powershell
 cargo build --locked --release
 .\target\release\SoundBridge.exe
 ```
 
-图标、翻译和应用清单均嵌入 EXE。运行时需要支持蓝牙 A2DP 接收的 Windows。要生成 ARM64 版本，安装 MSVC ARM64 构建工具，运行 `rustup target add aarch64-pc-windows-msvc`，然后在构建命令末尾添加 `--target aarch64-pc-windows-msvc`。
+构建时会下载并部署 Windows App Runtime 2.6.4。分发时请将 `SoundBridge.exe` 与输出目录里的运行时 DLL、资源文件及其目录一起打包。要生成 ARM64 版本，安装 MSVC ARM64 构建工具，运行 `rustup target add aarch64-pc-windows-msvc`，然后在构建命令末尾添加 `--target aarch64-pc-windows-msvc`。
 
 ## 从旧版升级
 

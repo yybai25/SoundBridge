@@ -1,23 +1,11 @@
 use super::notifications::{ToastAction, toast_activation, toast_xml};
-use super::tray::{TrayEvent, callback_event, tooltip};
-use windows::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_USER};
-
-#[test]
-fn tray_pointer_coordinates_can_be_on_a_negative_monitor() {
-    let point = 0xffe2_ff88; // (-120, -30)
-    assert_eq!(
-        callback_event(point, WM_CONTEXTMENU),
-        Some(TrayEvent::Menu(-120, -30))
-    );
-    assert_eq!(callback_event(0, WM_USER + 1), Some(TrayEvent::Invoked));
-}
+use super::tray::tooltip;
 
 #[test]
 fn tray_tooltip_ends_at_a_character_boundary_with_room_for_nul() {
     let text = format!("{}🎵x", "a".repeat(126));
-    let result = tooltip(&text);
-    assert_eq!(String::from_utf16(&result[..126]).unwrap(), "a".repeat(126));
-    assert_eq!(result[126..], [0; 2]);
+    assert_eq!(tooltip(text), "a".repeat(126));
+    assert_eq!(tooltip("x\0y".into()), "x");
 }
 
 #[test]

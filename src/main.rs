@@ -57,9 +57,7 @@ fn run(args: &[String]) -> io::Result<()> {
         report_error(strings::get("Unsupported_Body"));
         return Ok(());
     }
-    let mut app = app::App::new(host.hwnd())?;
-    app.activate(args, false);
-    app.run()
+    app::App::new(host.hwnd())?.run(args.to_vec())
 }
 
 fn main() -> ExitCode {

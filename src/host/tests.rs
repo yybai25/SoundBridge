@@ -128,7 +128,7 @@ fn background_app_persists_session_on_redirected_exit() -> io::Result<()> {
         app::App,
         settings::{self, Settings},
     };
-    use std::fs;
+    use std::{fs, path::PathBuf};
 
     const MARKER: &str = "SOUNDBRIDGE_DESKTOP_SMOKE_ID";
     const NAME: &str = "host::tests::background_app_persists_session_on_redirected_exit";
@@ -157,13 +157,29 @@ fn background_app_persists_session_on_redirected_exit() -> io::Result<()> {
             last_session_devices: vec!["smoke-test-offline".into()],
             ..Settings::default()
         };
-        let mut app = App::from_settings(host.hwnd(), folder, defaults, None)?;
-        app.activate(&["--background".into()], false);
-        return app.run();
+        return App::from_settings(host.hwnd(), folder, defaults, None)?
+            .run(vec!["--background".into()]);
     }
 
+    struct DesktopTestExecutable(PathBuf);
+    impl Drop for DesktopTestExecutable {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    // The test runner places its binaries in a build subdirectory. A self-contained
+    // WinUI process has to start beside the SDK DLLs staged at the profile root.
+    let executable = env::current_exe()?;
+    let runtime = executable
+        .ancestors()
+        .skip(1)
+        .find(|folder| folder.join("Microsoft.ui.xaml.dll").is_file())
+        .ok_or_else(|| io::Error::other("could not find the staged Windows App Runtime"))?;
+    let test_executable = DesktopTestExecutable(runtime.join(format!("SoundBridge-test-{id}.exe")));
+    fs::copy(executable, &test_executable.0)?;
     fs::create_dir(&root)?;
-    let mut child = Command::new(env::current_exe()?)
+    let mut child = Command::new(&test_executable.0)
         .args(["--ignored", "--exact", NAME, "--nocapture"])
         .env(MARKER, id)
         .env("LOCALAPPDATA", &root)

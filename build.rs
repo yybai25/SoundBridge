@@ -38,20 +38,18 @@ fn main() -> io::Result<()> {
 
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=Assets");
+    windows_reactor_setup::as_self_contained();
+    // The linker merges the application's PerMonitorV2 declaration into the SDK manifest.
+    let project = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest dir"));
+    println!(
+        "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+        project.join("app.manifest").display()
+    );
     let mut resource = winresource::WindowsResource::new();
     resource
         .set("ProductName", "SoundBridge")
         .set("FileDescription", "SoundBridge Bluetooth audio receiver")
         .set("OriginalFilename", "SoundBridge.exe")
-        .set_manifest_file("app.manifest")
         .set_icon_with_id("Assets/SoundBridge.ico", "1");
-    for (name, id) in [
-        ("light-idle", "2"),
-        ("light-active", "3"),
-        ("dark-idle", "4"),
-        ("dark-active", "5"),
-    ] {
-        resource.set_icon_with_id(&format!("Assets/Tray/tray-{name}.ico"), id);
-    }
     resource.compile()
 }

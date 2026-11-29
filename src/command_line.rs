@@ -27,10 +27,11 @@ impl CommandLine {
 
     pub(crate) fn should_open(&self, redirected: bool) -> bool {
         self.open
-            || (!self.exit
+            || (redirected
+                && !self.background
+                && !self.exit
                 && self.connect.is_empty()
-                && self.disconnect.is_empty()
-                && (redirected || !self.background))
+                && self.disconnect.is_empty())
     }
 }
 
@@ -60,10 +61,12 @@ mod tests {
     }
 
     #[test]
-    fn plain_second_launch_opens_even_with_background_flag() {
+    fn stays_in_the_tray_until_an_explicit_or_redirected_open() {
         assert!(!parse(&["--background"]).should_open(false));
-        assert!(parse(&["--background"]).should_open(true));
-        assert!(parse(&[]).should_open(false));
+        assert!(!parse(&["--background"]).should_open(true));
+        assert!(!parse(&[]).should_open(false));
+        assert!(parse(&[]).should_open(true));
+        assert!(parse(&["--open"]).should_open(false));
         assert!(!parse(&["--connect", "Phone"]).should_open(true));
         assert!(parse(&["--exit", "--open"]).should_open(false));
     }

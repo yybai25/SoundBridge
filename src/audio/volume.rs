@@ -1,13 +1,14 @@
 //! WASAPI render-session volume control and AVRCP master-volume protection.
 
-use std::cell::LazyCell;
+mod recovery;
+
+use recovery::Startup;
+use std::collections::HashMap;
 use std::io;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
-use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
+use windows::Win32::Foundation::{PROPERTYKEY, S_FALSE};
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
@@ -20,9 +21,6 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::core::{GUID, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
@@ -31,14 +29,16 @@ use crate::log;
 const CONTEXT: GUID = GUID::from_u128(0x9b0f4c2e_6d1a_4f53_a7f1_3c1e5e0b7d42);
 const USER_INPUT_WINDOW_MS: u32 = 1500;
 const NEW_SESSION_DELAY: Duration = Duration::from_secs(3);
+const MUTE_THRESHOLD: f32 = 0.001;
 
 pub(super) struct Volume {
     tx: Sender<Event>,
-    connected: usize,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 enum Event {
-    Connected(usize),
+    Opened(u64, String),
+    Closed(u64, Sender<()>),
     Level(f32),
     Lock(bool),
     Rebind,
@@ -62,20 +62,29 @@ impl Volume {
         let (tx, rx) = mpsc::channel();
         let events = tx.clone();
         // Core Audio session notifications require the listener to use a multithreaded apartment.
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("Core Audio".into())
             .spawn(move || {
                 if let Err(e) = super::in_mta(|| Mixer::new(events, level, lock)?.run(rx)) {
                     log::write(&format!("Core Audio unavailable: {e}"));
                 }
             })?;
-        Ok(Self { tx, connected: 0 })
+        Ok(Self {
+            tx,
+            worker: Some(worker),
+        })
     }
 
-    pub(super) fn update(&mut self, connected: usize) {
-        if self.connected != connected {
-            self.connected = connected;
-            let _ = self.tx.send(Event::Connected(connected));
+    pub(super) fn opened(&self, generation: u64, name: &str) {
+        let _ = self.tx.send(Event::Opened(generation, name.to_owned()));
+    }
+
+    pub(super) fn closed(&self, generation: u64) {
+        // Drop a temporary mute before the caller closes the WinRT connection.
+        // Bound the wait in case the audio service is unresponsive.
+        let (ready, released) = mpsc::channel();
+        if self.tx.send(Event::Closed(generation, ready)).is_ok() {
+            let _ = released.recv_timeout(Duration::from_millis(250));
         }
     }
 
@@ -90,6 +99,9 @@ impl Volume {
 impl Drop for Volume {
     fn drop(&mut self) {
         let _ = self.tx.send(Event::Shutdown);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -101,7 +113,8 @@ struct Mixer {
     endpoint: Option<(IAudioEndpointVolume, IAudioEndpointVolumeCallback)>,
     generation: u64,
     master: Option<Master>,
-    connected: usize,
+    // Two consecutive connections may have the same device count, name and WASAPI session.
+    links: HashMap<u64, Startup>,
     phone_level: f32,
     lock: bool,
 }
@@ -122,7 +135,7 @@ impl Mixer {
             endpoint: None,
             generation: 0,
             master: None,
-            connected: 0,
+            links: HashMap::new(),
             phone_level: level.clamp(0.0, 1.0),
             lock,
         })
@@ -132,11 +145,23 @@ impl Mixer {
         self.rebind();
         let mut rescan: Option<Instant> = None;
         loop {
-            let event = if let Some(deadline) = rescan {
+            let deadline = self
+                .links
+                .values()
+                .filter_map(Startup::deadline)
+                .chain(rescan)
+                .min();
+            let event = if let Some(deadline) = deadline {
                 let wait = deadline.saturating_duration_since(Instant::now());
                 if wait.is_zero() {
-                    self.apply_sessions(true);
-                    rescan = None;
+                    let now = Instant::now();
+                    for startup in self.links.values_mut() {
+                        startup.poll(now);
+                    }
+                    if rescan.is_some_and(|at| at <= now) {
+                        self.apply_sessions(false);
+                        rescan = None;
+                    }
                     continue;
                 }
                 match rx.recv_timeout(wait) {
@@ -151,22 +176,41 @@ impl Mixer {
             };
             match event {
                 Event::Shutdown => break,
-                Event::Connected(count) => {
-                    let first = self.connected == 0 && count > 0;
-                    self.connected = count;
-                    if first {
+                Event::Opened(generation, name) => {
+                    if self.links.is_empty() {
                         self.remember_master();
-                        self.apply_sessions(false);
-                        rescan = Some(Instant::now() + NEW_SESSION_DELAY);
+                    }
+                    self.links.insert(generation, Startup::new(name));
+                    self.apply_sessions(false);
+                    rescan = Some(Instant::now() + NEW_SESSION_DELAY);
+                }
+                Event::Closed(generation, ready) => {
+                    self.links.remove(&generation);
+                    let _ = ready.send(());
+                    if self.links.is_empty() {
+                        rescan = None;
                     }
                 }
                 Event::Level(level) => {
                     self.phone_level = level.clamp(0.0, 1.0);
-                    self.apply_sessions(false);
+                    if self.phone_level <= MUTE_THRESHOLD {
+                        for startup in self.links.values_mut() {
+                            startup.user_muted();
+                        }
+                    }
+                    self.apply_sessions(true);
                 }
                 Event::Lock(enabled) => self.lock = enabled,
-                Event::Rebind => self.rebind(),
-                Event::SessionsChanged => self.apply_sessions(false),
+                Event::Rebind | Event::SessionsChanged => {
+                    if matches!(event, Event::Rebind) {
+                        self.rebind();
+                    }
+                    if !self.links.is_empty() {
+                        self.apply_sessions(false);
+                        // A newly reported session can still have an empty display name.
+                        rescan = Some(Instant::now() + NEW_SESSION_DELAY);
+                    }
+                }
                 Event::MasterChanged {
                     generation,
                     master,
@@ -174,7 +218,7 @@ impl Mixer {
                 } if generation == self.generation => {
                     if let (Some(previous), Some((endpoint, _))) = (self.master, &self.endpoint)
                         && self.lock
-                        && self.connected > 0
+                        && !self.links.is_empty()
                         && idle_ms > USER_INPUT_WINDOW_MS
                     {
                         // SAFETY: the endpoint is held in the MTA and the stable context identifies our own changes.
@@ -246,7 +290,6 @@ impl Mixer {
                 }
             }
         }
-        self.apply_sessions(false);
     }
 
     fn unbind(&mut self) {
@@ -262,15 +305,9 @@ impl Mixer {
         self.master = None;
     }
 
-    fn apply_sessions(&self, diagnostic: bool) {
-        if self.connected == 0 && !diagnostic {
+    fn apply_sessions(&mut self, user_change: bool) {
+        if self.links.is_empty() {
             return;
-        }
-        if diagnostic {
-            log::write(&format!(
-                "Render sessions (connected, devices={})",
-                self.connected
-            ));
         }
         // SAFETY: enumerators, managers, and returned sessions all live in the same initialized MTA.
         unsafe {
@@ -285,26 +322,27 @@ impl Mixer {
                     else {
                         continue;
                     };
-                    let Ok(identifier) = session.GetSessionInstanceIdentifier() else {
+                    if session.IsSystemSoundsSession() != S_FALSE {
                         continue;
-                    };
-                    let id = task_string(identifier);
-                    let pid = session.GetProcessId().unwrap_or_default();
-                    let process = LazyCell::new(|| process_name(pid));
-                    let phone = phone_session(session.IsSystemSoundsSession() == S_OK, &id, || {
-                        process.eq_ignore_ascii_case("svchost")
-                    });
-                    if diagnostic {
-                        let name = task_string(session.GetDisplayName().unwrap_or_default());
-                        log::write(&format!(
-                            "    phone={phone} pid={pid} proc={} name='{name}' id={id}",
-                            *process
-                        ));
                     }
-                    if phone
-                        && self.connected > 0
-                        && let Err(e) = set_session_volume(&session, self.phone_level)
-                    {
+                    // On Windows 11 the session ID can identify only a protected service host.
+                    let name = task_string(session.GetDisplayName().unwrap_or_default());
+                    let phone = sink_device(&name);
+                    if let Some(device) = phone {
+                        let mut matches =
+                            self.links.values_mut().filter(|link| link.matches(device));
+                        let Some(link) = matches.next() else { continue };
+                        if matches.next().is_none() && self.phone_level > MUTE_THRESHOLD {
+                            link.attach(&self.enumerator, &session, &name);
+                        }
+                    } else {
+                        let id =
+                            task_string(session.GetSessionInstanceIdentifier().unwrap_or_default());
+                        if !bluetooth_session_id(&id) {
+                            continue;
+                        }
+                    }
+                    if let Err(e) = set_session_volume(&session, self.phone_level, user_change) {
                         log::write(&format!("Failed to set phone volume: {e}"));
                     }
                 }
@@ -340,52 +378,50 @@ unsafe fn task_string(value: PWSTR) -> String {
     text
 }
 
-fn process_name(pid: u32) -> String {
-    if pid == 0 {
-        return String::new();
-    }
-    // SAFETY: OpenProcess returns a caller-owned handle; requesting query access does not mutate the process.
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
-    else {
-        return String::new();
-    };
-    // SAFETY: this guard assumes unique ownership of the handle returned by OpenProcess.
-    let _handle = unsafe { OwnedHandle::from_raw_handle(process.0) };
-    let mut buffer = vec![0u16; 32768];
-    let mut length = buffer.len() as u32;
-    // SAFETY: buffer has length writable UTF-16 units and the process handle remains open.
-    if unsafe {
-        QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(buffer.as_mut_ptr()),
-            &mut length,
-        )
-    }
-    .is_err()
-    {
-        return String::new();
-    }
-    let path = String::from_utf16_lossy(&buffer[..length as usize]);
-    Path::new(&path)
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
+// The microphone prefix is localized, e.g. "麦克风 (Phone A2DP SNK)".
+fn sink_device(display: &str) -> Option<&str> {
+    let text = display.trim();
+    let label = text
+        .strip_suffix(')')
+        .and_then(|s| s.split_once('('))
+        .map_or(text, |(_, inner)| inner);
+    let (name, role) = label.rsplit_once(' ')?;
+    let (name, profile) = name.rsplit_once(' ')?;
+    (!name.is_empty()
+        && profile.eq_ignore_ascii_case("A2DP")
+        && (role.eq_ignore_ascii_case("SNK") || role.eq_ignore_ascii_case("Sink")))
+    .then_some(name)
 }
 
-fn phone_session(system_sound: bool, id: &str, is_service: impl FnOnce() -> bool) -> bool {
-    let id = id.to_ascii_lowercase();
-    !system_sound && (id.contains("bthenum") || id.contains("a2dp") || is_service())
+fn bluetooth_session_id(id: &str) -> bool {
+    id.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|field| field.eq_ignore_ascii_case("bthenum") || field.eq_ignore_ascii_case("a2dp"))
 }
 
-fn set_session_volume(session: &IAudioSessionControl2, level: f32) -> Result<()> {
+fn set_session_volume(
+    session: &IAudioSessionControl2,
+    level: f32,
+    user_change: bool,
+) -> Result<()> {
     // SAFETY: queried interfaces belong to this session and level is clamped to 0..=1.
     unsafe {
         if let Ok(simple) = session.cast::<ISimpleAudioVolume>() {
-            simple.SetMasterVolume(level, &CONTEXT)?;
-            // Some phones leak a faint signal at zero without a separate mute.
-            simple.SetMute(level <= 0.001, &CONTEXT)
+            // A passive rescan should not turn a deliberately silent session back up.
+            let current = simple.GetMasterVolume()?;
+            if !user_change
+                && level > MUTE_THRESHOLD
+                && (current <= MUTE_THRESHOLD || simple.GetMute()?.as_bool())
+            {
+                return Ok(());
+            }
+            if current != level {
+                simple.SetMasterVolume(level, &CONTEXT)?;
+            }
+            // A rescan must not undo a user's Windows mute or an in-progress recovery.
+            if user_change || level <= MUTE_THRESHOLD {
+                simple.SetMute(level <= MUTE_THRESHOLD, &CONTEXT)?;
+            }
+            Ok(())
         } else if let Ok(channels) = session.cast::<IChannelAudioVolume>() {
             channels.SetAllVolumes(&vec![level; channels.GetChannelCount()? as usize], &CONTEXT)
         } else {
@@ -474,15 +510,27 @@ impl DeviceEvents {
 mod tests {
     use super::*;
     #[test]
-    fn system_sounds_are_excluded_even_on_service_sessions() {
-        assert!(!phone_session(true, "A2DP", || panic!(
-            "system sounds must short-circuit"
-        )));
-        assert!(phone_session(false, "BTHENUM\\123", || panic!(
-            "tagged session must short-circuit"
-        )));
-        assert!(phone_session(false, "a2dp stream", || false));
-        assert!(phone_session(false, "", || true));
-        assert!(!phone_session(false, "app", || false));
+    fn identifies_phone_from_localized_sink_label_without_a_process_or_id() {
+        assert_eq!(
+            sink_device("麦克风 (我的手机 X200 Pro A2DP SNK)"),
+            Some("我的手机 X200 Pro")
+        );
+        assert_eq!(
+            sink_device("Microphone (Phone (2) a2dp Sink)"),
+            Some("Phone (2)")
+        );
+        assert_eq!(sink_device("Phone A2DP SNK"), Some("Phone"));
+        assert_eq!(sink_device("Microphone (USB)"), None);
+        assert_eq!(sink_device("Headset (Phone A2DP Source)"), None);
+        assert_eq!(sink_device(""), None);
+    }
+
+    #[test]
+    fn service_host_alone_does_not_identify_a_phone() {
+        assert!(bluetooth_session_id("BTHENUM\\123"));
+        assert!(bluetooth_session_id("a2dp stream"));
+        assert!(!bluetooth_session_id(r"\Windows\System32\svchost.exe"));
+        assert!(!bluetooth_session_id(r"\Apps\A2DPPlayer.exe"));
+        assert!(!bluetooth_session_id(""));
     }
 }

@@ -52,9 +52,11 @@ SoundBridge.exe --background            启动时不显示面板
 
 ## 诊断日志
 
-连接、断开、重连冷却和音量控制错误会记录到 `%LOCALAPPDATA%\SoundBridge\soundbridge.log`。首台设备连接后约 3 秒，日志会列出播放会话和手机音频识别结果。程序排除系统提示音，并检查会话的蓝牙标识及宿主进程。
+连接、断开、重连冷却和音量控制错误会记录到 `%LOCALAPPDATA%\SoundBridge\soundbridge.log`。每次连接后，SoundBridge 都会查找手机的 A2DP 播放会话，并在约 3 秒后再次检查，以便识别稍晚出现的会话。
 
-有些 Windows 版本（例如 10.0.26300）的音频会话不再支持 `ISimpleAudioVolume`，这时会自动改用按声道设置音量的 `IChannelAudioVolume`。
+若手机已连接却没有声音，Windows 的 A2DP 接收音频流可能没有正常启动。SoundBridge 会在能唯一匹配手机接收端口和活动播放会话时检查起始电平。如果端口显示已连接、会话未静音，且持续约 2 秒没有信号，程序会仅将该手机会话静音约 1 秒再恢复。每次连接最多尝试一次，检测到声音后停止检查。日志中的 `A2DP SNK` 条目记录检查结果。检测只读取电平，不录音。
+
+如果仍然无声，可以让手机持续播放音乐，点击托盘面板里的手机音量图标静音，等约 1 秒后再点一次恢复。部分驱动不提供端口状态或会话电平，此时程序会跳过自动恢复。如果会话不支持 `ISimpleAudioVolume`，音量滑块会改用 `IChannelAudioVolume` 调节各声道。
 
 ## 构建
 

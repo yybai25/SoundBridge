@@ -335,14 +335,6 @@ impl Backend {
                 self.open(index, origin);
             }
         }
-        if let Some(volume) = &mut self.volume {
-            let connected = self
-                .devices
-                .iter()
-                .filter(|d| d.state == DeviceState::Connected)
-                .count();
-            volume.update(connected);
-        }
         std::mem::take(&mut self.dirty)
     }
 
@@ -553,7 +545,11 @@ impl Backend {
     }
 
     fn close_link(&mut self, id: &str) {
-        if self.links.remove(id).is_some() {
+        if let Some(link) = self.links.remove(id) {
+            if let Some(volume) = &self.volume {
+                volume.closed(link.generation);
+            }
+            drop(link);
             self.closed_at.insert(id.to_owned(), Instant::now());
         }
     }
@@ -649,7 +645,7 @@ impl Backend {
         );
         let tx = self.sender.clone();
         thread::spawn(move || {
-            let result = in_mta(|| {
+            let result = in_mta(move || {
                 connection.StartAsync()?.join()?;
                 let opened = connection.OpenAsync()?.join()?;
                 Ok(match opened.Status()? {
@@ -688,6 +684,11 @@ impl Backend {
                 log::write(&format!("  '{}': connected", d.name));
                 d.state = DeviceState::Connected;
                 d.failures = 0;
+                if let Some(volume) = &self.volume
+                    && let Some(link) = self.links.get(&d.id)
+                {
+                    volume.opened(link.generation, &d.name);
+                }
                 self.restore.remove(&d.id.to_lowercase());
                 self.notices.push(Notice::Connected {
                     id: d.id.clone(),
@@ -718,6 +719,8 @@ impl Drop for Backend {
         if let Some((radio, token)) = self.radio.take() {
             let _ = radio.RemoveStateChanged(token);
         }
+        // Restore any temporary session mute before tearing down playback.
+        drop(self.volume.take());
         self.links.clear();
     }
 }
